@@ -34,6 +34,9 @@ type CommandCodeModel = internalconfig.CommandCodeModel
 type LiteLLMProvider = internalconfig.LiteLLMProvider
 type LiteLLMAPIKey = internalconfig.LiteLLMAPIKey
 type LiteLLMModel = internalconfig.LiteLLMModel
+type OpenAIChatResponsesProvider = internalconfig.OpenAIChatResponsesProvider
+type OpenAIChatResponsesAPIKey = internalconfig.OpenAIChatResponsesAPIKey
+type OpenAIChatResponsesModel = internalconfig.OpenAIChatResponsesModel
 
 // Deprecated: CommandCodeKey previously aliased CodexKey; use CommandCodeProvider.
 type CommandCodeKey = internalconfig.CommandCodeProvider

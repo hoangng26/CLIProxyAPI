@@ -27,6 +27,22 @@ func ComputeOpenAICompatModelsHash(models []config.OpenAICompatibilityModel) str
 	return hashJoined(keys)
 }
 
+// ComputeOpenAIChatResponsesModelsHash returns a stable hash for OpenAI Chat
+// Responses model mappings.
+func ComputeOpenAIChatResponsesModelsHash(models []config.OpenAIChatResponsesModel) string {
+	keys := modelRoutingKeys(func(out func(key string)) {
+		for _, model := range models {
+			name := strings.TrimSpace(model.Name)
+			alias := strings.TrimSpace(model.Alias)
+			if name == "" && alias == "" {
+				continue
+			}
+			out(strings.ToLower(name) + "|" + strings.ToLower(alias) + "|" + strings.TrimSpace(model.DisplayName) + "|" + fmt.Sprintf("force-mapping=%t", model.ForceMapping) + "|" + fmt.Sprintf("is-compat=%t", model.IsCompat) + "|input=" + strings.Join(normalizeModalities(model.InputModalities), ",") + "|output=" + strings.Join(normalizeModalities(model.OutputModalities), ",") + thinkingHashSuffix(model.Thinking))
+		}
+	})
+	return hashJoined(keys)
+}
+
 // ComputeLiteLLMModelsHash returns a stable hash for LiteLLM model mappings.
 func ComputeLiteLLMModelsHash(models []config.LiteLLMModel) string {
 	keys := modelRoutingKeys(func(out func(key string)) {

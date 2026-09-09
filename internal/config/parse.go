@@ -55,6 +55,9 @@ func ParseConfigBytes(data []byte) (*Config, error) {
 	if errValidate := cfg.ValidateLiteLLMProviders(); errValidate != nil {
 		return nil, errValidate
 	}
+	if errValidate := cfg.ValidateOpenAIChatResponses(); errValidate != nil {
+		return nil, errValidate
+	}
 
 	// Hash remote management key if plaintext is detected (nested), but do NOT persist.
 	if cfg.RemoteManagement.SecretKey != "" && !looksLikeBcrypt(cfg.RemoteManagement.SecretKey) {
@@ -107,6 +110,9 @@ func ParseConfigBytes(data []byte) (*Config, error) {
 	cfg.SanitizeXAIKeys()
 	cfg.SanitizeCommandCodeKeys()
 	cfg.SanitizeLiteLLM()
+
+	// Sanitize OpenAI Chat Responses providers: normalize roots and drop empty enabled blocks.
+	cfg.SanitizeOpenAIChatResponses()
 	cfg.SanitizeCodexHeaderDefaults()
 	cfg.SanitizeClaudeHeaderDefaults()
 	cfg.SanitizeClaudeKeys()
