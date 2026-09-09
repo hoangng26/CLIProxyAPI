@@ -266,6 +266,10 @@ func (s *Service) registerExecutorForAuth(a *coreauth.Auth, forceReplace bool) {
 		return
 	}
 	providerName := strings.ToLower(strings.TrimSpace(a.Provider))
+	if strings.HasPrefix(providerName, "openai-chat-responses-") {
+		s.coreManager.RegisterExecutor(executor.NewOpenAIChatResponsesExecutor(providerName, cfg))
+		return
+	}
 	if strings.HasPrefix(providerName, "litellm-") {
 		s.coreManager.RegisterExecutor(executor.NewLiteLLMExecutor(providerName, cfg))
 		return

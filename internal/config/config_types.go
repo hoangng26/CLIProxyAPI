@@ -739,6 +739,102 @@ func (m LiteLLMModel) GetForceMapping() bool                  { return m.ForceMa
 func (m LiteLLMModel) GetIsCompat() bool                      { return m.IsCompat }
 func (m LiteLLMModel) GetThinking() *registry.ThinkingSupport { return m.Thinking }
 
+// OpenAIChatResponsesProvider is one named OpenAI Chat Responses upstream with
+// shared settings and one or more API key credentials. Requests are sent to the
+// configured root URL with the OpenAI Responses path appended
+// (<base-url>/v1/responses).
+type OpenAIChatResponsesProvider struct {
+	// Name is the identifier for this provider block.
+	Name string `yaml:"name" json:"name"`
+
+	// Priority controls selection preference when multiple providers or credentials match.
+	// Higher values are preferred; defaults to 0.
+	Priority int `yaml:"priority,omitempty" json:"priority,omitempty"`
+
+	// Disabled prevents this provider from being used for routing.
+	Disabled bool `yaml:"disabled,omitempty" json:"disabled,omitempty"`
+
+	// Prefix optionally namespaces model aliases for this provider.
+	Prefix string `yaml:"prefix,omitempty" json:"prefix,omitempty"`
+
+	// BaseURL is the upstream root URL for the OpenAI Responses API endpoint.
+	// The executor appends /v1/responses; the value must not include /v1.
+	BaseURL string `yaml:"base-url" json:"base-url"`
+
+	// APIKeyEntries defines API keys with optional per-key proxy and weight configuration.
+	APIKeyEntries []OpenAIChatResponsesAPIKey `yaml:"api-key-entries,omitempty" json:"api-key-entries,omitempty"`
+
+	// Models defines upstream model names and aliases for request routing.
+	Models []OpenAIChatResponsesModel `yaml:"models,omitempty" json:"models,omitempty"`
+
+	// Headers optionally adds extra HTTP headers for requests sent to this provider.
+	Headers map[string]string `yaml:"headers,omitempty" json:"headers,omitempty"`
+
+	// DisableCooling overrides the global cooling policy for this provider when set.
+	// True disables auth/model cooldowns; false explicitly enables them.
+	DisableCooling *bool `yaml:"disable-cooling,omitempty" json:"disable-cooling,omitempty"`
+
+	// RequestRetry optionally overrides the global request-retry for this provider.
+	// Nil or a negative value means "use the global request-retry". 0 disables additional retry rounds.
+	RequestRetry *int `yaml:"request-retry,omitempty" json:"request-retry,omitempty"`
+
+	// RequestScopedErrors configures custom classification rules for upstream errors.
+	RequestScopedErrors []RequestScopedErrorRule `yaml:"request-scoped-errors,omitempty" json:"request-scoped-errors,omitempty"`
+}
+
+// OpenAIChatResponsesAPIKey is one credential under an OpenAIChatResponsesProvider block.
+type OpenAIChatResponsesAPIKey struct {
+	// APIKey is the authentication key for the OpenAI Responses API.
+	APIKey string `yaml:"api-key" json:"api-key"`
+
+	// Weight controls proportional selection under weighted-round-robin.
+	// An omitted value defaults to 1; non-positive values exclude this credential; maximum 1,000,000.
+	Weight *int `yaml:"weight,omitempty" json:"weight,omitempty"`
+
+	// ProxyURL overrides the global proxy setting for this API key if provided.
+	ProxyURL string `yaml:"proxy-url,omitempty" json:"proxy-url,omitempty"`
+}
+
+// OpenAIChatResponsesModel maps a public model alias to an upstream OpenAI
+// Responses model name.
+type OpenAIChatResponsesModel struct {
+	// Name is the upstream model identifier used when issuing requests.
+	Name string `yaml:"name" json:"name"`
+
+	// Alias is the client-facing model name that maps to Name.
+	Alias string `yaml:"alias,omitempty" json:"alias,omitempty"`
+
+	// DisplayName is the optional human-readable name shown in model catalogs.
+	DisplayName string `yaml:"display-name,omitempty" json:"display-name,omitempty"`
+
+	// MaxContextLength overrides the context window advertised to clients.
+	MaxContextLength int `yaml:"max-context-length,omitempty" json:"max-context-length,omitempty"`
+
+	// ForceMapping rewrites upstream response model fields back to Alias.
+	ForceMapping bool `yaml:"force-mapping,omitempty" json:"force-mapping,omitempty"`
+
+	// InputModalities declares input capabilities (e.g. text, image).
+	InputModalities []string `yaml:"input-modalities,omitempty" json:"input-modalities,omitempty"`
+
+	// OutputModalities declares supported output modalities when known (e.g. text, image).
+	OutputModalities []string `yaml:"output-modalities,omitempty" json:"output-modalities,omitempty"`
+
+	// IsCompat preserves thinking blocks with empty signatures for compatible upstreams.
+	// Default false keeps the normal signature validation behavior.
+	IsCompat bool `yaml:"is-compat,omitempty" json:"is-compat,omitempty"`
+
+	// Thinking configures the thinking/reasoning capability for this model.
+	Thinking *registry.ThinkingSupport `yaml:"thinking,omitempty" json:"thinking,omitempty"`
+}
+
+func (m OpenAIChatResponsesModel) GetName() string                        { return m.Name }
+func (m OpenAIChatResponsesModel) GetAlias() string                       { return m.Alias }
+func (m OpenAIChatResponsesModel) GetDisplayName() string                 { return m.DisplayName }
+func (m OpenAIChatResponsesModel) GetMaxContextLength() int               { return m.MaxContextLength }
+func (m OpenAIChatResponsesModel) GetForceMapping() bool                  { return m.ForceMapping }
+func (m OpenAIChatResponsesModel) GetIsCompat() bool                      { return m.IsCompat }
+func (m OpenAIChatResponsesModel) GetThinking() *registry.ThinkingSupport { return m.Thinking }
+
 // OpenAICompatibility represents the configuration for OpenAI API compatibility
 // with external providers, allowing model aliases to be routed through OpenAI API format.
 type OpenAICompatibility struct {

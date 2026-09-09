@@ -153,6 +153,11 @@ func (s *Server) registerManagementRoutes() {
 		mgmt.PATCH("/litellm", s.mgmt.PatchLiteLLM)
 		mgmt.DELETE("/litellm", s.mgmt.DeleteLiteLLM)
 
+		mgmt.GET("/openai-chat-responses", s.mgmt.GetOpenAIChatResponses)
+		mgmt.PUT("/openai-chat-responses", s.mgmt.PutOpenAIChatResponses)
+		mgmt.PATCH("/openai-chat-responses", s.mgmt.PatchOpenAIChatResponses)
+		mgmt.DELETE("/openai-chat-responses", s.mgmt.DeleteOpenAIChatResponses)
+
 		mgmt.GET("/vertex-api-key", s.mgmt.GetVertexCompatKeys)
 		mgmt.PUT("/vertex-api-key", s.mgmt.PutVertexCompatKeys)
 		mgmt.PATCH("/vertex-api-key", s.mgmt.PatchVertexCompatKey)

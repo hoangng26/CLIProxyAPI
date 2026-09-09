@@ -58,6 +58,11 @@ func validateCredentialWeightYAML(data []byte) error {
 				return errValidate
 			}
 		}
+		if name == "openai-chat-responses" {
+			if errValidate := validateNestedAPIKeyEntryWeightNodes(value, name); errValidate != nil {
+				return errValidate
+			}
+		}
 	}
 	return nil
 }
@@ -207,6 +212,14 @@ func (cfg *Config) ValidateCredentialWeights() error {
 			weight := cfg.LiteLLM[providerIndex].APIKeyEntries[keyIndex].Weight
 			if errValidate := ValidateCredentialWeight(weight); errValidate != nil {
 				return fmt.Errorf("litellm[%d].api-key-entries[%d].weight: %w", providerIndex, keyIndex, errValidate)
+			}
+		}
+	}
+	for providerIndex := range cfg.OpenAIChatResponses {
+		for keyIndex := range cfg.OpenAIChatResponses[providerIndex].APIKeyEntries {
+			weight := cfg.OpenAIChatResponses[providerIndex].APIKeyEntries[keyIndex].Weight
+			if errValidate := ValidateCredentialWeight(weight); errValidate != nil {
+				return fmt.Errorf("openai-chat-responses[%d].api-key-entries[%d].weight: %w", providerIndex, keyIndex, errValidate)
 			}
 		}
 	}

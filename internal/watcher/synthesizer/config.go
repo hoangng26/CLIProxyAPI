@@ -55,6 +55,7 @@ func (s *ConfigSynthesizer) Synthesize(ctx *SynthesisContext) ([]*coreauth.Auth,
 	// CommandCode API Keys
 	out = append(out, s.synthesizeCommandCodeKeys(ctx)...)
 	out = append(out, s.synthesizeLiteLLMKeys(ctx)...)
+	out = append(out, s.synthesizeOpenAIChatResponsesKeys(ctx)...)
 	// OpenAI-compat
 	out = append(out, s.synthesizeOpenAICompat(ctx)...)
 	// Vertex-compat
@@ -384,6 +385,74 @@ func (s *ConfigSynthesizer) synthesizeLiteLLMKeys(ctx *SynthesisContext) []*core
 			}
 			addWeightToAttrs(entry.Weight, attrs)
 			if hash := diff.ComputeLiteLLMModelsHash(block.Models); hash != "" {
+				attrs["models_hash"] = hash
+			}
+			addConfigHeadersToAttrs(block.Headers, attrs)
+			metadata := map[string]any{}
+			if block.DisableCooling != nil {
+				metadata["disable_cooling"] = *block.DisableCooling
+			}
+			addRequestRetryToMetadata(block.RequestRetry, metadata)
+			addRequestScopedErrorsToMetadata(block.RequestScopedErrors, metadata)
+			a := &coreauth.Auth{
+				ID:         id,
+				Provider:   providerKey,
+				Label:      name,
+				Prefix:     strings.TrimSpace(block.Prefix),
+				Status:     coreauth.StatusActive,
+				ProxyURL:   proxyURL,
+				Attributes: attrs,
+				Metadata:   metadata,
+				CreatedAt:  now,
+				UpdatedAt:  now,
+			}
+			if len(a.Metadata) == 0 {
+				a.Metadata = nil
+			}
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// synthesizeOpenAIChatResponsesKeys creates Auth entries for named OpenAI Chat Responses providers.
+func (s *ConfigSynthesizer) synthesizeOpenAIChatResponsesKeys(ctx *SynthesisContext) []*coreauth.Auth {
+	cfg := ctx.Config
+	now := ctx.Now
+	idGen := ctx.IDGenerator
+	out := make([]*coreauth.Auth, 0)
+	for i := range cfg.OpenAIChatResponses {
+		block := cfg.OpenAIChatResponses[i]
+		if block.Disabled {
+			continue
+		}
+		name := strings.TrimSpace(block.Name)
+		if name == "" {
+			continue
+		}
+		providerKey := util.OpenAIChatResponsesProviderKey(name)
+		base := strings.TrimSpace(block.BaseURL)
+		for j := range block.APIKeyEntries {
+			entry := block.APIKeyEntries[j]
+			key := strings.TrimSpace(entry.APIKey)
+			if key == "" {
+				continue
+			}
+			proxyURL := strings.TrimSpace(entry.ProxyURL)
+			id, token := idGen.Next("openai-chat-responses:"+strings.ToLower(name), key, base, proxyURL, config.FormatSortedHeaders(block.Headers))
+			attrs := map[string]string{
+				"source":       fmt.Sprintf("config:openai-chat-responses[%s]", token),
+				"api_key":      key,
+				"base_url":     base,
+				"config_name":  name,
+				"provider_key": providerKey,
+				"config_index": strconv.Itoa(i),
+			}
+			if block.Priority != 0 {
+				attrs["priority"] = strconv.Itoa(block.Priority)
+			}
+			addWeightToAttrs(entry.Weight, attrs)
+			if hash := diff.ComputeOpenAIChatResponsesModelsHash(block.Models); hash != "" {
 				attrs["models_hash"] = hash
 			}
 			addConfigHeadersToAttrs(block.Headers, attrs)

@@ -19,6 +19,18 @@ func LiteLLMProviderKey(name string) string {
 	return "litellm-" + strings.ToLower(strings.TrimSpace(name))
 }
 
+// OpenAIChatResponsesProviderKey returns the internal provider key for a named OpenAI Chat Responses provider.
+func OpenAIChatResponsesProviderKey(name string) string {
+	name = strings.ToLower(strings.TrimSpace(name))
+	if name == "" {
+		return "openai-chat-responses"
+	}
+	if strings.HasPrefix(name, "openai-chat-responses-") {
+		return name
+	}
+	return "openai-chat-responses-" + name
+}
+
 // OpenAICompatibleProviderKey returns the internal provider key for an OpenAI-compatible provider.
 func OpenAICompatibleProviderKey(name string) string {
 	name = strings.ToLower(strings.TrimSpace(name))

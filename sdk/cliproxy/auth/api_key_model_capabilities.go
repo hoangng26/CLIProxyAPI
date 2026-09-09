@@ -165,6 +165,15 @@ func compileAPIKeyModelCapabilitiesForAuth(cfg *internalconfig.Config, auth *Aut
 		}
 		return out
 	}
+	if strings.HasPrefix(provider, "openai-chat-responses-") {
+		if entry := resolveOpenAIChatResponsesConfigForAuth(cfg, auth); entry != nil {
+			compileConfiguredModelCapabilities(out, entry.Models, "openai-chat-responses")
+		}
+		if len(out) == 0 {
+			return nil
+		}
+		return out
+	}
 	switch provider {
 	case "gemini":
 		if entry := resolveGeminiAPIKeyConfig(cfg, auth); entry != nil {

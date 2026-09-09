@@ -133,6 +133,7 @@ PackyCode provides special discounts for our software users: register using <a h
 - Grok Build multi-account load balancing
 - OpenAI-compatible upstream providers via config (e.g., OpenRouter)
 - LiteLLM Proxy upstream providers via static configuration (see [LiteLLM docs](https://docs.litellm.ai/docs/))
+- OpenAI Chat Responses upstream providers via static configuration (all public protocols translate to `/v1/responses`)
 - Reusable Go SDK for embedding the proxy (see `docs/sdk-usage.md`)
 
 ## Getting Started

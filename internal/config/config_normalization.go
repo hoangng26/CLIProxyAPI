@@ -233,6 +233,90 @@ func (cfg *Config) ValidateLiteLLMProviders() error {
 	return nil
 }
 
+// SanitizeOpenAIChatResponses normalizes named OpenAI Chat Responses provider blocks.
+// Empty api-key entries are dropped. Trailing slashes are trimmed from root URLs.
+// Empty enabled blocks are dropped while disabled keyless blocks are retained.
+// Model aliases are deduplicated with the same semantics as LiteLLM.
+func (cfg *Config) SanitizeOpenAIChatResponses() {
+	if cfg == nil || len(cfg.OpenAIChatResponses) == 0 {
+		return
+	}
+	out := make([]OpenAIChatResponsesProvider, 0, len(cfg.OpenAIChatResponses))
+	for i := range cfg.OpenAIChatResponses {
+		e := cfg.OpenAIChatResponses[i]
+		e.Name = strings.TrimSpace(e.Name)
+		e.Prefix = normalizeModelPrefix(e.Prefix)
+		e.BaseURL = strings.TrimRight(strings.TrimSpace(e.BaseURL), "/")
+		e.Headers = NormalizeHeaders(e.Headers)
+		keys := make([]OpenAIChatResponsesAPIKey, 0, len(e.APIKeyEntries))
+		for _, k := range e.APIKeyEntries {
+			k.APIKey = strings.TrimSpace(k.APIKey)
+			k.ProxyURL = strings.TrimSpace(k.ProxyURL)
+			if k.APIKey != "" {
+				keys = append(keys, k)
+			}
+		}
+		e.APIKeyEntries = keys
+		models := make([]OpenAIChatResponsesModel, 0, len(e.Models))
+		seenModels := make(map[string]struct{}, len(e.Models))
+		for _, m := range e.Models {
+			m.Name = strings.TrimSpace(m.Name)
+			m.Alias = strings.TrimSpace(m.Alias)
+			m.DisplayName = strings.TrimSpace(m.DisplayName)
+			if m.Name == "" {
+				continue
+			}
+			alias := m.Alias
+			if alias == "" {
+				alias = m.Name
+			}
+			modelKey := strings.ToLower(m.Name) + "\x00" + strings.ToLower(alias)
+			if _, exists := seenModels[modelKey]; exists {
+				continue
+			}
+			seenModels[modelKey] = struct{}{}
+			models = append(models, m)
+		}
+		e.Models = models
+		if e.Name == "" || (!e.Disabled && len(e.APIKeyEntries) == 0) {
+			continue
+		}
+		out = append(out, e)
+	}
+	cfg.OpenAIChatResponses = out
+}
+
+// ValidateOpenAIChatResponses checks names and root URLs after normalization.
+func (cfg *Config) ValidateOpenAIChatResponses() error {
+	if cfg == nil {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(cfg.OpenAIChatResponses))
+	for i := range cfg.OpenAIChatResponses {
+		provider := cfg.OpenAIChatResponses[i]
+		name := strings.TrimSpace(provider.Name)
+		if name == "" {
+			return fmt.Errorf("openai-chat-responses[%d]: name is required", i)
+		}
+		nameKey := strings.ToLower(name)
+		if _, exists := seen[nameKey]; exists {
+			return fmt.Errorf("openai-chat-responses: duplicate name %q", name)
+		}
+		seen[nameKey] = struct{}{}
+		if provider.BaseURL == "" {
+			return fmt.Errorf("openai-chat-responses[%d].base-url: value is required", i)
+		}
+		u, err := url.Parse(strings.TrimSpace(provider.BaseURL))
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return fmt.Errorf("openai-chat-responses[%d].base-url: must be an HTTP(S) URL with host", i)
+		}
+		if strings.EqualFold(strings.Trim(u.Path, "/"), "v1") {
+			return fmt.Errorf("openai-chat-responses[%d].base-url: must not end with /v1", i)
+		}
+	}
+	return nil
+}
+
 // SanitizeOpenAICompatibility removes OpenAI-compatibility provider entries that are
 // not actionable, specifically those missing a BaseURL. It trims whitespace before
 // evaluation and preserves the relative order of remaining entries.

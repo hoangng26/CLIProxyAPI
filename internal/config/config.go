@@ -154,6 +154,9 @@ type Config struct {
 	// LiteLLM defines named LiteLLM Proxy upstream configurations.
 	LiteLLM []LiteLLMProvider `yaml:"litellm" json:"litellm"`
 
+	// OpenAIChatResponses defines named OpenAI Chat Responses provider configurations.
+	OpenAIChatResponses []OpenAIChatResponsesProvider `yaml:"openai-chat-responses" json:"openai-chat-responses"`
+
 	// VertexCompatAPIKey defines Vertex AI-compatible API key configurations for third-party providers.
 	// Used for services that use Vertex AI-style paths but with simple API key authentication.
 	VertexCompatAPIKey []VertexCompatKey `yaml:"vertex-api-key" json:"vertex-api-key"`

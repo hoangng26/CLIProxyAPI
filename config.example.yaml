@@ -719,6 +719,32 @@ nonstream-keepalive-interval: 0
 #       - "imagen-3.0-generate-002"
 #       - "imagen-*"
 
+# OpenAI Chat Responses upstream provider.
+# base-url is the upstream root; do not include terminal /v1.
+# Every public Chat Completions, Responses, and Anthropic Messages request is
+# translated to POST <base-url>/v1/responses, then translated back to the client protocol.
+# openai-chat-responses:
+#   - name: "production"
+#     disabled: false
+#     priority: 0
+#     base-url: "https://api.openai.com"
+#     headers:
+#       OpenAI-Organization: "org-example"
+#     request-retry: 2
+#     api-key-entries:
+#       - api-key: "${OPENAI_API_KEY}"
+#         weight: 1
+#         # proxy-url: "socks5://proxy.example.com:1080"
+#     models:
+#       - name: "gpt-5"
+#         alias: "gpt-5"
+#         display-name: "GPT-5"
+#         max-context-length: 400000
+#         input-modalities: [text, image]
+#         output-modalities: [text]
+#         thinking:
+#           levels: [low, medium, high]
+
 # Global OAuth model name aliases (per channel)
 # These aliases rename model IDs for both model listing and request routing.
 # Supported channels: vertex, aistudio, antigravity, claude, codex, kimi, xai.

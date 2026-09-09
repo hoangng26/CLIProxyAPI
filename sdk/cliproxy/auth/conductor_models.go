@@ -706,6 +706,8 @@ func (m *Manager) applyAPIKeyModelAliasWithRouting(routing *apiKeyModelRoutingSn
 	default:
 		if strings.HasPrefix(provider, "litellm-") {
 			upstreamModel = resolveUpstreamModelForLiteLLM(cfg, auth, requestedModel)
+		} else if strings.HasPrefix(provider, "openai-chat-responses-") {
+			upstreamModel = resolveUpstreamModelForOpenAIChatResponses(cfg, auth, requestedModel)
 		} else {
 			upstreamModel = resolveUpstreamModelForOpenAICompatAPIKey(cfg, auth, requestedModel)
 		}
@@ -981,6 +983,41 @@ func resolveLiteLLMConfigForAuth(cfg *internalconfig.Config, auth *Auth) *intern
 		for i := range cfg.LiteLLM {
 			if !cfg.LiteLLM[i].Disabled && strings.EqualFold("litellm-"+strings.ToLower(strings.TrimSpace(cfg.LiteLLM[i].Name)), provider) {
 				return &cfg.LiteLLM[i]
+			}
+		}
+	}
+	return nil
+}
+
+func resolveUpstreamModelForOpenAIChatResponses(cfg *internalconfig.Config, auth *Auth, requestedModel string) string {
+	entry := resolveOpenAIChatResponsesConfigForAuth(cfg, auth)
+	if entry == nil {
+		return ""
+	}
+	return resolveModelAliasFromConfigModels(requestedModel, asModelAliasEntries(entry.Models))
+}
+
+func resolveOpenAIChatResponsesConfigForAuth(cfg *internalconfig.Config, auth *Auth) *internalconfig.OpenAIChatResponsesProvider {
+	if cfg == nil {
+		return nil
+	}
+	if auth != nil && auth.Attributes != nil {
+		if index, errIndex := strconv.Atoi(strings.TrimSpace(auth.Attributes[AttributeConfigIndex])); errIndex == nil && index >= 0 && index < len(cfg.OpenAIChatResponses) && !cfg.OpenAIChatResponses[index].Disabled {
+			return &cfg.OpenAIChatResponses[index]
+		}
+		if name := strings.TrimSpace(auth.Attributes["config_name"]); name != "" {
+			for i := range cfg.OpenAIChatResponses {
+				if !cfg.OpenAIChatResponses[i].Disabled && strings.EqualFold(strings.TrimSpace(cfg.OpenAIChatResponses[i].Name), name) {
+					return &cfg.OpenAIChatResponses[i]
+				}
+			}
+		}
+	}
+	if auth != nil {
+		provider := strings.TrimSpace(auth.Provider)
+		for i := range cfg.OpenAIChatResponses {
+			if !cfg.OpenAIChatResponses[i].Disabled && strings.EqualFold("openai-chat-responses-"+strings.ToLower(strings.TrimSpace(cfg.OpenAIChatResponses[i].Name)), provider) {
+				return &cfg.OpenAIChatResponses[i]
 			}
 		}
 	}
