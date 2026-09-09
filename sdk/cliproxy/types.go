@@ -76,6 +76,9 @@ type APIKeyClientResult struct {
 
 	// LiteLLMKeyCount is the number of LiteLLM API keys loaded.
 	LiteLLMKeyCount int
+
+	// OpenAIChatResponsesKeyCount is the number of OpenAI Chat Responses API keys loaded.
+	OpenAIChatResponsesKeyCount int
 }
 
 // WatcherFactory creates a watcher for configuration and token changes.

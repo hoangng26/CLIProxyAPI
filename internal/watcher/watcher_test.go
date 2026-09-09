@@ -79,9 +79,9 @@ func TestBuildAPIKeyClientsCounts(t *testing.T) {
 		},
 	}
 
-	gemini, vertex, claude, codex, xai, commandcode, compat, liteLLM := BuildAPIKeyClients(cfg)
-	if gemini != 3 || vertex != 1 || claude != 1 || codex != 2 || xai != 1 || commandcode != 1 || compat != 2 || liteLLM != 0 {
-		t.Fatalf("unexpected counts: %d %d %d %d %d %d %d %d", gemini, vertex, claude, codex, xai, commandcode, compat, liteLLM)
+	gemini, vertex, claude, codex, xai, commandcode, compat, liteLLM, openAIChatResponses := BuildAPIKeyClients(cfg)
+	if gemini != 3 || vertex != 1 || claude != 1 || codex != 2 || xai != 1 || commandcode != 1 || compat != 2 || liteLLM != 0 || openAIChatResponses != 0 {
+		t.Fatalf("unexpected counts: %d %d %d %d %d %d %d %d %d", gemini, vertex, claude, codex, xai, commandcode, compat, liteLLM, openAIChatResponses)
 	}
 }
 

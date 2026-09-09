@@ -237,7 +237,7 @@ func ConvertOpenAIResponsesRequestToOpenAIChatCompletions(modelName string, inpu
 				}
 
 				messageIndex := appendRegularMessage(message)
-				if role == "assistant" {
+				if role == "assistant" && len(pendingToolCalls) == 0 {
 					mergeableAssistantIndex = messageIndex
 				}
 

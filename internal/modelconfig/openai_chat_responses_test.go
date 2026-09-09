@@ -33,6 +33,7 @@ func TestComputeOpenAIChatResponsesModelsHashStableAndSensitive(t *testing.T) {
 		{name: "name", mut: func(m *config.OpenAIChatResponsesModel) { m.Name = "gpt-5.1" }},
 		{name: "alias", mut: func(m *config.OpenAIChatResponsesModel) { m.Alias = "other" }},
 		{name: "display", mut: func(m *config.OpenAIChatResponsesModel) { m.DisplayName = "Other" }},
+		{name: "context", mut: func(m *config.OpenAIChatResponsesModel) { m.MaxContextLength = 200000 }},
 		{name: "force-mapping", mut: func(m *config.OpenAIChatResponsesModel) { m.ForceMapping = false }},
 		{name: "is-compat", mut: func(m *config.OpenAIChatResponsesModel) { m.IsCompat = false }},
 		{name: "input modality", mut: func(m *config.OpenAIChatResponsesModel) { m.InputModalities = []string{"text"} }},

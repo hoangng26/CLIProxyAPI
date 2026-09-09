@@ -72,6 +72,18 @@ func (s *Service) registerModelsForAuthWithCache(ctx context.Context, a *coreaut
 		GlobalModelRegistry().UnregisterClient(a.ID)
 		return
 	}
+	if strings.HasPrefix(provider, "openai-chat-responses-") {
+		if entry := s.resolveConfigOpenAIChatResponses(a); entry != nil {
+			models := applyExcludedModels(buildOpenAIChatResponsesConfigModels(entry), excluded)
+			models = s.appendPluginModels(provider, models)
+			if len(models) > 0 {
+				s.registerResolvedModelsForAuth(a, provider, applyModelPrefixes(models, a.Prefix, s.cfg != nil && s.cfg.ForceModelPrefix))
+				return
+			}
+		}
+		GlobalModelRegistry().UnregisterClient(a.ID)
+		return
+	}
 	var models []*ModelInfo
 	switch provider {
 	case constant.Gemini:

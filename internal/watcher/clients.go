@@ -56,8 +56,8 @@ func (w *Watcher) reloadClients(rescanAuth bool, affectedOAuthProviders []string
 		w.clientsMutex.Unlock()
 	}
 
-	geminiAPIKeyCount, vertexCompatAPIKeyCount, claudeAPIKeyCount, codexAPIKeyCount, xaiAPIKeyCount, commandCodeAPIKeyCount, openAICompatCount, liteLLMCount := BuildAPIKeyClients(cfg)
-	totalAPIKeyClients := geminiAPIKeyCount + vertexCompatAPIKeyCount + claudeAPIKeyCount + codexAPIKeyCount + xaiAPIKeyCount + commandCodeAPIKeyCount + openAICompatCount + liteLLMCount
+	geminiAPIKeyCount, vertexCompatAPIKeyCount, claudeAPIKeyCount, codexAPIKeyCount, xaiAPIKeyCount, commandCodeAPIKeyCount, openAICompatCount, liteLLMCount, openAIChatResponsesCount := BuildAPIKeyClients(cfg)
+	totalAPIKeyClients := geminiAPIKeyCount + vertexCompatAPIKeyCount + claudeAPIKeyCount + codexAPIKeyCount + xaiAPIKeyCount + commandCodeAPIKeyCount + openAICompatCount + liteLLMCount + openAIChatResponsesCount
 	log.Debugf("loaded %d API key clients", totalAPIKeyClients)
 
 	var authFileCount int
@@ -385,7 +385,7 @@ func (w *Watcher) loadFileClients(cfg *config.Config) int {
 	return authFileCount
 }
 
-func BuildAPIKeyClients(cfg *config.Config) (gemini, vertex, claude, codex, xai, commandcode, openAICompat, liteLLM int) {
+func BuildAPIKeyClients(cfg *config.Config) (gemini, vertex, claude, codex, xai, commandcode, openAICompat, liteLLM, openAIChatResponses int) {
 	if len(cfg.GeminiKey) > 0 {
 		gemini += len(cfg.GeminiKey)
 	}
@@ -416,6 +416,12 @@ func BuildAPIKeyClients(cfg *config.Config) (gemini, vertex, claude, codex, xai,
 		}
 		liteLLM += len(cfg.LiteLLM[i].APIKeyEntries)
 	}
+	for i := range cfg.OpenAIChatResponses {
+		if cfg.OpenAIChatResponses[i].Disabled {
+			continue
+		}
+		openAIChatResponses += len(cfg.OpenAIChatResponses[i].APIKeyEntries)
+	}
 	if len(cfg.OpenAICompatibility) > 0 {
 		for _, compatConfig := range cfg.OpenAICompatibility {
 			if compatConfig.Disabled {
@@ -424,7 +430,7 @@ func BuildAPIKeyClients(cfg *config.Config) (gemini, vertex, claude, codex, xai,
 			openAICompat += len(compatConfig.APIKeyEntries)
 		}
 	}
-	return gemini, vertex, claude, codex, xai, commandcode, openAICompat, liteLLM
+	return gemini, vertex, claude, codex, xai, commandcode, openAICompat, liteLLM, openAIChatResponses
 }
 
 func (w *Watcher) persistConfigAsync() {
