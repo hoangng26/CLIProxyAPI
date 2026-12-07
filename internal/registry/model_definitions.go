@@ -448,6 +448,7 @@ func cloneModelInfos(models []*ModelInfo) []*ModelInfo {
 //   - devin
 //   - copilot
 //   - meta
+//   - commandcode
 func GetStaticModelDefinitionsByChannel(channel string) []*ModelInfo {
 	return cloneModelInfos(staticModelDefinitionsByChannel(strings.ToLower(strings.TrimSpace(channel))))
 }
@@ -479,6 +480,8 @@ func staticModelDefinitionsByChannel(channel string) []*ModelInfo {
 		return data.Copilot
 	case "devin":
 		return devinModelDefinitions()
+	case "commandcode":
+		return commandCodeModelDefinitions()
 	case "meta", "muse":
 		return data.Meta
 	default:

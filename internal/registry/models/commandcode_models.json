@@ -1,0 +1,83 @@
+{
+  "object": "list",
+  "data": [
+    {
+      "id": "deepseek/deepseek-v4-pro",
+      "object": "model",
+      "name": "DeepSeek V4 Pro",
+      "owned_by": "commandcode"
+    },
+    {
+      "id": "deepseek/deepseek-v4-flash",
+      "object": "model",
+      "name": "DeepSeek V4 Flash",
+      "owned_by": "commandcode"
+    },
+    {
+      "id": "xiaomi/mimo-v2.5",
+      "object": "model",
+      "name": "Mimo V2.5",
+      "owned_by": "commandcode"
+    },
+    {
+      "id": "xiaomi/mimo-v2.5-pro",
+      "object": "model",
+      "name": "Mimo V2.5 Pro",
+      "owned_by": "commandcode"
+    },
+    {
+      "id": "moonshotai/Kimi-K2.6",
+      "object": "model",
+      "name": "Kimi K2.6",
+      "owned_by": "commandcode"
+    },
+    {
+      "id": "moonshotai/Kimi-K2.5",
+      "object": "model",
+      "name": "Kimi K2.5",
+      "owned_by": "commandcode"
+    },
+    {
+      "id": "zai-org/GLM-5.1",
+      "object": "model",
+      "name": "GLM 5.1",
+      "owned_by": "commandcode"
+    },
+    {
+      "id": "zai-org/GLM-5",
+      "object": "model",
+      "name": "GLM 5",
+      "owned_by": "commandcode"
+    },
+    {
+      "id": "MiniMaxAI/MiniMax-M2.7",
+      "object": "model",
+      "name": "MiniMax M2.7",
+      "owned_by": "commandcode"
+    },
+    {
+      "id": "MiniMaxAI/MiniMax-M2.5",
+      "object": "model",
+      "name": "MiniMax M2.5",
+      "owned_by": "commandcode"
+    },
+    {
+      "id": "Qwen/Qwen3.6-Max-Preview",
+      "object": "model",
+      "name": "Qwen 3.6 Max Preview",
+      "owned_by": "commandcode"
+    },
+    {
+      "id": "Qwen/Qwen3.6-Plus",
+      "object": "model",
+      "name": "Qwen 3.6 Plus",
+      "owned_by": "commandcode"
+    },
+    {
+      "id": "stepfun/Step-3.5-Flash",
+      "object": "model",
+      "name": "Step 3.5 Flash",
+      "owned_by": "commandcode"
+    }
+  ]
+}
