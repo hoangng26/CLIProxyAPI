@@ -1014,3 +1014,37 @@ func TestBuildConfigChangeDetails_VertexRequestScopedErrors(t *testing.T) {
 		t.Fatalf("expected no diff between nil and empty RequestScopedErrors slices, got %v", noDiff)
 	}
 }
+
+func TestDiffCommandCodeKeys(t *testing.T) {
+	oldCfg := &config.Config{CommandCodeKey: []config.CommandCodeKey{{
+		APIKey:   "cc-old-secret-1234",
+		Prefix:   "old-cc",
+		BaseURL:  "https://old.commandcode.ai/v1",
+		ProxyURL: "http://old-proxy",
+		Headers:  map[string]string{"X-Test": "old"},
+	}}}
+	newCfg := &config.Config{CommandCodeKey: []config.CommandCodeKey{{
+		APIKey:   "cc-new-secret-5678",
+		Prefix:   "new-cc",
+		BaseURL:  "https://new.commandcode.ai/v1",
+		ProxyURL: "http://new-proxy",
+		Headers:  map[string]string{"X-Test": "new"},
+	}}}
+
+	changes := BuildConfigChangeDetails(oldCfg, newCfg)
+	expectContains(t, changes, "commandcode[0].base-url: https://old.commandcode.ai -> https://new.commandcode.ai")
+	expectContains(t, changes, "commandcode[0].proxy-url: http://old-proxy -> http://new-proxy")
+	expectContains(t, changes, "commandcode[0].prefix: old-cc -> new-cc")
+	expectContains(t, changes, "commandcode[0].api-key: updated")
+	expectContains(t, changes, "commandcode[0].headers: updated")
+
+	for _, c := range changes {
+		if strings.Contains(c, "cc-old-secret-1234") || strings.Contains(c, "cc-new-secret-5678") {
+			t.Fatalf("diff output leaked raw API key: %q", c)
+		}
+	}
+
+	countCfg := &config.Config{CommandCodeKey: append(append([]config.CommandCodeKey{}, newCfg.CommandCodeKey...), config.CommandCodeKey{APIKey: "cc-extra"})}
+	countChanges := BuildConfigChangeDetails(oldCfg, countCfg)
+	expectContains(t, countChanges, "commandcode-api-key count: 1 -> 2")
+}

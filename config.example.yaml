@@ -19,6 +19,7 @@ models:
   catalog: ""
   codex-catalog: ""
   devin-catalog: ""
+  # commandcode-catalog: ""
 
 # Listener, TLS, network discovery, and server operation.
 server:
@@ -1061,6 +1062,25 @@ upstream:
 #           alias: "muse-latest"   # client alias mapped to the upstream model
 #       excluded-models:
 #         - "muse-spark-1.1"
+#       keys:
+#         - api-key: "..."
+#           weight: 5 # optional: weighted-round-robin share; omitted defaults to 1; maximum 1,000,000
+#
+#   # CommandCode API keys
+#   # Uses the native CommandCode executor targeting https://api.commandcode.ai.
+#
+#   commandcode:
+#     - name: commandcode-1
+#       prefix: "cc" # optional: require calls like "cc/cc-opus-4-6" to target this credential
+#       disable-cooling: false # optional override: true disables cooling, false enables it; omit to inherit global
+#       request-retry: 3 # optional per-auth override; 0 disables additional rounds; omit or set < 0 to inherit global
+#       base-url: "https://api.commandcode.ai" # optional: defaults to https://api.commandcode.ai
+#       proxy-url: "socks5://proxy.example.com:1080" # optional: per-key proxy override
+#       models:
+#         - name: "cc-opus-4-6" # upstream model name
+#           alias: "cc-opus"    # client alias mapped to the upstream model
+#       excluded-models:
+#         - "cc-legacy"
 #       keys:
 #         - api-key: "..."
 #           weight: 5 # optional: weighted-round-robin share; omitted defaults to 1; maximum 1,000,000

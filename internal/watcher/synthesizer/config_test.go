@@ -1498,3 +1498,68 @@ func TestConfigSynthesizer_EmptyConnectionPoolBlockOptsIn(t *testing.T) {
 		t.Fatalf("keyless OpenAI-compatible entry lost its group connection-pool block: %+v", keylessAuths)
 	}
 }
+
+func TestSynthesizeCommandCodeKeys(t *testing.T) {
+	synth := NewConfigSynthesizer()
+	weight1 := 1
+	weight2 := 3
+	ctx := &SynthesisContext{
+		Config: &config.Config{
+			CommandCodeKey: []config.CommandCodeKey{
+				{
+					APIKey:   "cc-secret-1",
+					BaseURL:  "https://api.commandcode.ai",
+					ProxyURL: "http://proxy-1.local",
+					Weight:   &weight1,
+				},
+				{
+					APIKey:   "cc-secret-2",
+					BaseURL:  "https://api.commandcode.ai",
+					ProxyURL: "http://proxy-2.local",
+					Weight:   &weight2,
+				},
+			},
+		},
+		Now:         time.Now(),
+		IDGenerator: NewStableIDGenerator(),
+	}
+
+	auths, errSynthesize := synth.Synthesize(ctx)
+	if errSynthesize != nil {
+		t.Fatalf("Synthesize() error = %v", errSynthesize)
+	}
+	if len(auths) != 2 {
+		t.Fatalf("auth count = %d, want 2", len(auths))
+	}
+
+	want := []struct {
+		apiKey   string
+		proxyURL string
+		weight   string
+		idx      string
+	}{
+		{apiKey: "cc-secret-1", proxyURL: "http://proxy-1.local", weight: "1", idx: "0"},
+		{apiKey: "cc-secret-2", proxyURL: "http://proxy-2.local", weight: "3", idx: "1"},
+	}
+	for i, w := range want {
+		a := auths[i]
+		if a.Provider != "commandcode" {
+			t.Fatalf("auths[%d].Provider = %q, want commandcode", i, a.Provider)
+		}
+		if a.Attributes["api_key"] != w.apiKey {
+			t.Fatalf("auths[%d].Attributes[api_key] = %q, want %q", i, a.Attributes["api_key"], w.apiKey)
+		}
+		if a.Attributes["base_url"] != "https://api.commandcode.ai" {
+			t.Fatalf("auths[%d].Attributes[base_url] = %q, want https://api.commandcode.ai", i, a.Attributes["base_url"])
+		}
+		if a.Attributes[coreauth.AttributeWeight] != w.weight {
+			t.Fatalf("auths[%d].Attributes[weight] = %q, want %q", i, a.Attributes[coreauth.AttributeWeight], w.weight)
+		}
+		if a.ProxyURL != w.proxyURL {
+			t.Fatalf("auths[%d].ProxyURL = %q, want %q", i, a.ProxyURL, w.proxyURL)
+		}
+		if a.Attributes["config_index"] != w.idx {
+			t.Fatalf("auths[%d].Attributes[config_index] = %q, want %q", i, a.Attributes["config_index"], w.idx)
+		}
+	}
+}

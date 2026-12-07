@@ -404,6 +404,38 @@ func (cfg *Config) SanitizeMetaKeys() {
 	cfg.MetaKey = sanitizeMetaKeyEntries(cfg.MetaKey)
 }
 
+// SanitizeCommandCodeKeys normalizes CommandCode API key entries, defaulting BaseURL to https://api.commandcode.ai if empty.
+func (cfg *Config) SanitizeCommandCodeKeys() {
+	if cfg == nil {
+		return
+	}
+	cfg.CommandCodeKey = sanitizeCommandCodeKeyEntries(cfg.CommandCodeKey)
+}
+
+func sanitizeCommandCodeKeyEntries(entries []CommandCodeKey) []CommandCodeKey {
+	if len(entries) == 0 {
+		return entries
+	}
+	out := make([]CommandCodeKey, 0, len(entries))
+	for i := range entries {
+		e := entries[i]
+		e.APIKey = strings.TrimSpace(e.APIKey)
+		if e.APIKey == "" || strings.HasPrefix(e.APIKey, "dca:") {
+			continue
+		}
+		e.Prefix = normalizeModelPrefix(e.Prefix)
+		e.BaseURL = strings.TrimSpace(e.BaseURL)
+		if e.BaseURL == "" {
+			e.BaseURL = "https://api.commandcode.ai"
+		}
+		e.Headers = NormalizeHeaders(e.Headers)
+		e.ExcludedModels = NormalizeExcludedModels(e.ExcludedModels)
+		e.AlphaSearch = false
+		out = append(out, e)
+	}
+	return out
+}
+
 func sanitizeMetaKeyEntries(entries []MetaKey) []MetaKey {
 	if len(entries) == 0 {
 		return entries
