@@ -413,11 +413,22 @@ func (cfg *Config) SanitizeMetaKeys() {
 	cfg.MetaKey = sanitizeCodexKeyEntries(cfg.MetaKey, "meta")
 }
 
+// SanitizeCommandCodeKeys normalizes CommandCode API key entries, defaulting BaseURL to https://api.commandcode.ai if empty.
+func (cfg *Config) SanitizeCommandCodeKeys() {
+	if cfg == nil {
+		return
+	}
+	cfg.CommandCodeKey = sanitizeCodexKeyEntries(cfg.CommandCodeKey, "commandcode")
+}
+
 // DefaultCredentialBaseURL returns the implicit config endpoint. Providers
 // which defer endpoint selection to their executor have no config default.
 func DefaultCredentialBaseURL(provider string) string {
-	if strings.EqualFold(strings.TrimSpace(provider), "meta") {
+	switch strings.ToLower(strings.TrimSpace(provider)) {
+	case "meta":
 		return "https://api.meta.ai/v1"
+	case "commandcode":
+		return "https://api.commandcode.ai"
 	}
 	return ""
 }
@@ -430,13 +441,13 @@ func (e *CodexKey) NormalizeProviderFields(provider string) {
 	e.BaseURL = strings.TrimSpace(e.BaseURL)
 	e.Headers = NormalizeHeaders(e.Headers)
 	e.ExcludedModels = NormalizeExcludedModels(e.ExcludedModels)
-	if provider == "meta" {
+	if provider == "meta" || provider == "commandcode" {
 		e.APIKey = strings.TrimSpace(e.APIKey)
 		if e.BaseURL == "" {
 			e.BaseURL = DefaultCredentialBaseURL(provider)
 		}
 	}
-	if provider == "xai" || provider == "meta" {
+	if provider == "xai" || provider == "meta" || provider == "commandcode" {
 		e.AlphaSearch = false
 		e.HTTPToWebsockets = false
 	}
@@ -449,7 +460,7 @@ func sanitizeCodexKeyEntries(entries []CodexKey, provider string) []CodexKey {
 	out := make([]CodexKey, 0, len(entries))
 	for _, entry := range entries {
 		entry.NormalizeProviderFields(provider)
-		if provider == "meta" {
+		if provider == "meta" || provider == "commandcode" {
 			// DCA tokens require OAuth storage.
 			if entry.APIKey == "" || strings.HasPrefix(entry.APIKey, "dca:") {
 				continue

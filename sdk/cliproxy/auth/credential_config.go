@@ -218,8 +218,8 @@ func MatchesCatalogCompatibility(entryName, entryBaseURL, expectedName string, a
 // ModelAliasSources adapts typed key lists without duplicating the provider
 // selection and compatibility fallback rules in each host.
 type ModelAliasSources struct {
-	Gemini, Interactions, Claude, Codex, XAI, Vertex, Meta func(*Auth) []ModelAliasEntry
-	Compatibility                                          func(*Auth, string, string) []ModelAliasEntry
+	Gemini, Interactions, Claude, Codex, XAI, Vertex, Meta, CommandCode func(*Auth) []ModelAliasEntry
+	Compatibility                                                       func(*Auth, string, string) []ModelAliasEntry
 }
 
 // KeyModelSource adapts a provider-specific list and its native model type.
@@ -255,6 +255,8 @@ func (sources ModelAliasSources) ForAuth(auth *Auth) []ModelAliasEntry {
 		lookup = sources.Vertex
 	case "meta":
 		lookup = sources.Meta
+	case "commandcode":
+		lookup = sources.CommandCode
 	default:
 		name := strings.TrimSpace(auth.Attributes["compat_name"])
 		if sources.Compatibility != nil && (name != "" || provider == "openai-compatibility") {

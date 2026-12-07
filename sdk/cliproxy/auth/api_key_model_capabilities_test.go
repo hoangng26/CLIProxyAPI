@@ -13,6 +13,25 @@ import (
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 )
 
+func TestAttachResolvedAPIKeyModelInfoUsesCommandCodeConfiguredCapability(t *testing.T) {
+	manager := NewManager(nil, nil, nil)
+	manager.SetConfig(&internalconfig.Config{CommandCodeKey: []internalconfig.CommandCodeKey{{
+		APIKey: "cc-key",
+		Prefix: "tenant",
+		Models: []internalconfig.CommandCodeModel{{
+			Name: "cc-upstream", Alias: "cc-public",
+			Thinking: &registry.ThinkingSupport{Levels: []string{"high"}},
+		}},
+	}}})
+	auth := configuredCapabilityTestAuth("auth-commandcode", "cc-key")
+	auth.Provider = "commandcode"
+	auth.Attributes[AttributeSource] = "config:commandcode[0]"
+	registerCapabilityTestAuth(t, manager, auth)
+
+	req := manager.attachResolvedAPIKeyModelInfo(cliproxyexecutor.Request{}, auth, "tenant/cc-public", "cc-upstream")
+	assertResolvedThinkingLevels(t, req, "high")
+}
+
 func TestAttachResolvedAPIKeyModelInfoUsesSelectedCredential(t *testing.T) {
 	manager := NewManager(nil, nil, nil)
 	manager.SetConfig(&internalconfig.Config{ClaudeKey: []internalconfig.ClaudeKey{
