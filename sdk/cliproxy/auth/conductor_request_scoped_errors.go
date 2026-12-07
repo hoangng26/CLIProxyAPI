@@ -540,6 +540,11 @@ func extractRequestScopedErrorRules(auth *Auth, cfg *internalconfig.Config) []in
 				return cfg.MetaKey[index].RequestScopedErrors
 			}
 			return nil
+		case "commandcode":
+			if index >= 0 && index < len(cfg.CommandCodeKey) {
+				return cfg.CommandCodeKey[index].RequestScopedErrors
+			}
+			return nil
 		case "gemini":
 			if index >= 0 && index < len(cfg.GeminiKey) {
 				return cfg.GeminiKey[index].RequestScopedErrors
