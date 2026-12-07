@@ -32,4 +32,9 @@ import (
 	_ "github.com/router-for-me/CLIProxyAPI/v8/internal/translator/antigravity/interactions"
 	_ "github.com/router-for-me/CLIProxyAPI/v8/internal/translator/antigravity/openai/chat-completions"
 	_ "github.com/router-for-me/CLIProxyAPI/v8/internal/translator/antigravity/openai/responses"
+
+	_ "github.com/router-for-me/CLIProxyAPI/v8/internal/translator/commandcode/claude"
+	_ "github.com/router-for-me/CLIProxyAPI/v8/internal/translator/commandcode/interactions"
+	_ "github.com/router-for-me/CLIProxyAPI/v8/internal/translator/commandcode/openai/chat-completions"
+	_ "github.com/router-for-me/CLIProxyAPI/v8/internal/translator/commandcode/openai/responses"
 )
