@@ -584,7 +584,7 @@ func (h *Handler) injectV8APIKeyAuthIndexesLocked(root *yaml.Node, data []byte) 
 						continue
 					}
 					apiKey := strings.TrimSpace(yamlMapScalar(keyNode, "api-key"))
-					if apiKey == "" || strings.HasPrefix(apiKey, "dca:") {
+					if apiKey == "" || (providerName == "meta" && strings.HasPrefix(apiKey, "dca:")) {
 						continue
 					}
 					targetIdx := strconv.Itoa(validIdx)

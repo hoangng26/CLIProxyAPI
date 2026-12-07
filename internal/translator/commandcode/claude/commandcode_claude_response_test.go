@@ -126,6 +126,37 @@ func TestConvertCommandCodeResponseToClaude_SkipsBadLine(t *testing.T) {
 	}
 }
 
+func TestConvertCommandCodeResponseToClaudeNonStream_StopsAtFinish(t *testing.T) {
+	body := []byte("{\"type\":\"text-delta\",\"text\":\"before\"}\n" +
+		"{\"type\":\"finish\",\"finishReason\":\"stop\"}\n" +
+		"{\"type\":\"text-delta\",\"text\":\"after\"}\n")
+	out := ConvertCommandCodeResponseToClaudeNonStream(context.Background(), "m", nil, nil, body, nil)
+	if got := ojson.GetBytesNoCopy(out, "content.0.text").String(); got != "before" {
+		t.Fatalf("text=%q want only pre-finish text", got)
+	}
+}
+
+func TestConvertCommandCodeResponseToClaudeNonStream_StopsAtError(t *testing.T) {
+	body := []byte("{\"type\":\"text-delta\",\"text\":\"before\"}\n" +
+		"{\"type\":\"error\",\"error\":{\"message\":\"failed\"}}\n" +
+		"{\"type\":\"text-delta\",\"text\":\"after\"}\n")
+	out := ConvertCommandCodeResponseToClaudeNonStream(context.Background(), "m", nil, nil, body, nil)
+	if got := ojson.GetBytesNoCopy(out, "content.#").Int(); got != 1 {
+		t.Fatalf("content blocks=%d want 1", got)
+	}
+	if got := ojson.GetBytesNoCopy(out, "content.0.text").String(); got != "before" {
+		t.Fatalf("text=%q want only pre-error text", got)
+	}
+}
+
+func TestConvertCommandCodeResponseToClaudeNonStream_ToolDefaultsStopReason(t *testing.T) {
+	body := []byte("{\"type\":\"tool-call\",\"id\":\"call-1\",\"name\":\"ping\",\"input\":{}}\n")
+	out := ConvertCommandCodeResponseToClaudeNonStream(context.Background(), "m", nil, nil, body, nil)
+	if got := ojson.GetBytesNoCopy(out, "stop_reason").String(); got != "tool_use" {
+		t.Fatalf("stop_reason=%q want tool_use", got)
+	}
+}
+
 func TestConvertCommandCodeResponseToClaudeNonStream_TextAndUsage(t *testing.T) {
 	body := []byte("{\"type\":\"text-delta\",\"text\":\"Hi\"}\n{\"type\":\"finish\",\"finishReason\":\"stop\",\"totalUsage\":{\"promptTokens\":3,\"completionTokens\":2}}\n")
 	out := ConvertCommandCodeResponseToClaudeNonStream(context.Background(), "m", nil, nil, body, nil)

@@ -78,6 +78,17 @@ api-keys:
 	}
 }
 
+func TestCommandCodeSanitizationRejectsDCAAuthTokens(t *testing.T) {
+	cfg := &Config{CommandCodeKey: []CommandCodeKey{
+		{APIKey: "dca:oauth-token"},
+		{APIKey: "api-key"},
+	}}
+	cfg.SanitizeCommandCodeKeys()
+	if len(cfg.CommandCodeKey) != 1 || cfg.CommandCodeKey[0].APIKey != "api-key" {
+		t.Fatalf("sanitized CommandCode keys = %+v, want only API key entry", cfg.CommandCodeKey)
+	}
+}
+
 func TestCommandCodeV8RoundTripProjection(t *testing.T) {
 	raw := []byte(`commandcode-api-key:
   - api-key: cc_flat_1

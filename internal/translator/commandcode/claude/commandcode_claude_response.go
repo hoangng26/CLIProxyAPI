@@ -389,6 +389,12 @@ func ConvertCommandCodeResponseToClaudeNonStream(ctx context.Context, modelName 
 		if !root.IsObject() {
 			continue
 		}
+		if st, ok := param.(*claudeStreamState); ok && st != nil && st.MessageStopped {
+			break
+		}
+		if root.Get("type").String() == "finish" || root.Get("type").String() == "error" {
+			break
+		}
 		switch root.Get("type").String() {
 		case "reasoning-delta":
 			thinking.WriteString(firstNonEmpty(root.Get("text").String(), root.Get("delta").String()))
@@ -445,6 +451,9 @@ func ConvertCommandCodeResponseToClaudeNonStream(ctx context.Context, modelName 
 		model = st.Model
 		if st.PendingStopReason != "" {
 			stop = st.PendingStopReason
+		}
+		if st.SawToolUse && stop == "end_turn" {
+			stop = "tool_use"
 		}
 		inTok = st.InputTokens
 		outTok = st.OutputTokens

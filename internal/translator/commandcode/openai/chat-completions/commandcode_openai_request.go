@@ -93,22 +93,22 @@ func ConvertOpenAIRequestToCommandCode(modelName string, rawJSON []byte, stream 
 	doc := BuildCommandCodeEnvelopeDoc(modelName, stream)
 
 	maxTokens := int64(defaultMaxTokens)
-	if v := root.Get("max_tokens"); v.Exists() {
+	if v := root.Get("max_tokens"); v.Exists() && v.Type != ojson.Null {
 		maxTokens = v.Int()
-	} else if v := root.Get("max_completion_tokens"); v.Exists() {
+	} else if v := root.Get("max_completion_tokens"); v.Exists() && v.Type != ojson.Null {
 		maxTokens = v.Int()
-	} else if v := root.Get("max_output_tokens"); v.Exists() {
+	} else if v := root.Get("max_output_tokens"); v.Exists() && v.Type != ojson.Null {
 		maxTokens = v.Int()
 	}
 	_ = doc.Set("params.max_tokens", maxTokens)
 
 	temp := defaultTemperature
-	if v := root.Get("temperature"); v.Exists() {
+	if v := root.Get("temperature"); v.Exists() && v.Type != ojson.Null {
 		temp = v.Float()
 	}
 	_ = doc.Set("params.temperature", temp)
 
-	if v := root.Get("top_p"); v.Exists() {
+	if v := root.Get("top_p"); v.Exists() && v.Type != ojson.Null {
 		_ = doc.Set("params.top_p", v.Float())
 	}
 

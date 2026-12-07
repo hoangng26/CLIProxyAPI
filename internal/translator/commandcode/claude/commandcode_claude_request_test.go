@@ -47,6 +47,23 @@ func TestConvertClaudeRequestToCommandCode_MinimalZod(t *testing.T) {
 	}
 }
 
+func TestConvertClaudeRequestToCommandCode_UsesDefaultsForNullParameters(t *testing.T) {
+	in := []byte(`{"max_tokens":null,"temperature":null,"top_p":null,"messages":[{"role":"user","content":"hi"}]}`)
+	out, err := ConvertClaudeRequestToCommandCode("m", in, false)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got := ojson.GetBytesNoCopy(out, "params.max_tokens").Int(); got != 32000 {
+		t.Fatalf("max_tokens=%d want 32000", got)
+	}
+	if got := ojson.GetBytesNoCopy(out, "params.temperature").Float(); got != 0.3 {
+		t.Fatalf("temperature=%v want 0.3", got)
+	}
+	if ojson.GetBytesNoCopy(out, "params.top_p").Exists() {
+		t.Fatalf("null top_p should be omitted: %s", out)
+	}
+}
+
 func TestConvertClaudeRequestToCommandCode_SystemStringAndArray(t *testing.T) {
 	inStr := []byte(`{"system":"be concise","messages":[{"role":"user","content":"hi"}]}`)
 	outStr, err := ConvertClaudeRequestToCommandCode("m", inStr, false)

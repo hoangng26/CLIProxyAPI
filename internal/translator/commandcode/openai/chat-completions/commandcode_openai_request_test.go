@@ -69,6 +69,21 @@ func TestConvertOpenAIRequestToCommandCode_DefaultsAndTokenFallbacks(t *testing.
 		t.Fatalf("default temperature=%v want 0.3", got)
 	}
 
+	// Null max_tokens must not suppress a numeric fallback.
+	outNullPrimary, err := ConvertOpenAIRequestToCommandCode("m", []byte(`{"messages":[{"role":"user","content":"hi"}],"max_tokens":null,"max_completion_tokens":2048,"temperature":null,"top_p":null}`), false)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got := ojson.GetBytesNoCopy(outNullPrimary, "params.max_tokens").Int(); got != 2048 {
+		t.Fatalf("null max_tokens fallback=%d want 2048", got)
+	}
+	if got := ojson.GetBytesNoCopy(outNullPrimary, "params.temperature").Float(); got != 0.3 {
+		t.Fatalf("null temperature=%v want default 0.3", got)
+	}
+	if ojson.GetBytesNoCopy(outNullPrimary, "params.top_p").Exists() {
+		t.Fatalf("null top_p should be omitted: %s", outNullPrimary)
+	}
+
 	// max_completion_tokens fallback
 	outCompletion, err := ConvertOpenAIRequestToCommandCode("m", []byte(`{"messages":[{"role":"user","content":"hi"}],"max_completion_tokens":2048}`), false)
 	if err != nil {

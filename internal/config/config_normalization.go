@@ -420,7 +420,7 @@ func sanitizeCommandCodeKeyEntries(entries []CommandCodeKey) []CommandCodeKey {
 	for i := range entries {
 		e := entries[i]
 		e.APIKey = strings.TrimSpace(e.APIKey)
-		if e.APIKey == "" {
+		if e.APIKey == "" || strings.HasPrefix(e.APIKey, "dca:") {
 			continue
 		}
 		e.Prefix = normalizeModelPrefix(e.Prefix)
