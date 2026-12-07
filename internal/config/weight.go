@@ -141,6 +141,11 @@ func (cfg *Config) ValidateCredentialWeights() error {
 			return fmt.Errorf("meta-api-key[%d].weight: %w", index, errValidate)
 		}
 	}
+	for index := range cfg.CommandCodeKey {
+		if errValidate := ValidateCredentialWeight(cfg.CommandCodeKey[index].Weight); errValidate != nil {
+			return fmt.Errorf("commandcode-api-key[%d].weight: %w", index, errValidate)
+		}
+	}
 	for providerIndex := range cfg.OpenAICompatibility {
 		for keyIndex := range cfg.OpenAICompatibility[providerIndex].APIKeyEntries {
 			weight := cfg.OpenAICompatibility[providerIndex].APIKeyEntries[keyIndex].Weight

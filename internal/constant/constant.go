@@ -30,4 +30,7 @@ const (
 
 	// GoogleUltra represents the Google AI Ultra OAuth provider identifier.
 	GoogleUltra = "google-ultra"
+
+	// CommandCode represents the CommandCode provider identifier.
+	CommandCode = "commandcode"
 )

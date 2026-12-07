@@ -220,6 +220,16 @@ func (s *Service) registerModelsForAuthWithConfigAndCache(ctx context.Context, c
 				excluded = entry.ExcludedModels
 			}
 		}
+	case "commandcode":
+		models = registry.GetCommandCodeModels()
+		if entry := resolveConfigCommandCodeKeyForConfig(cfg, a); entry != nil {
+			if len(entry.Models) > 0 {
+				models = buildCommandCodeConfigModels(entry)
+			}
+			if authKind == "apikey" {
+				excluded = entry.ExcludedModels
+			}
+		}
 	default:
 		// Handle OpenAI-compatibility providers by name using config
 		if cfg != nil {
@@ -520,6 +530,13 @@ func resolveConfigMetaKeyForConfig(cfg *config.Config, auth *coreauth.Auth) *con
 	return coreauth.ResolveCatalogAPIKeyConfig(cfg.MetaKey, auth)
 }
 
+func resolveConfigCommandCodeKeyForConfig(cfg *config.Config, auth *coreauth.Auth) *config.CommandCodeKey {
+	if cfg == nil || isNonConfigCatalogAuth(auth) {
+		return nil
+	}
+	return coreauth.ResolveCatalogAPIKeyConfig(cfg.CommandCodeKey, auth)
+}
+
 func (s *Service) oauthExcludedModels(provider, authKind string) []string {
 	return oauthExcludedModelsForConfig(s.currentConfig(), provider, authKind)
 }
@@ -770,6 +787,13 @@ func buildMetaConfigModels(entry *config.MetaKey) []*ModelInfo {
 		return nil
 	}
 	return buildConfigModels(entry.Models, "meta", "meta", "meta")
+}
+
+func buildCommandCodeConfigModels(entry *config.CommandCodeKey) []*ModelInfo {
+	if entry == nil {
+		return nil
+	}
+	return buildConfigModels(entry.Models, "commandcode", "commandcode", "commandcode")
 }
 
 func buildCodexConfigModels(entry *config.CodexKey) []*ModelInfo {

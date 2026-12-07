@@ -435,7 +435,7 @@ func (h *Handler) injectV8APIKeyAuthIndexesLocked(root *yaml.Node, data []byte) 
 	}
 
 	authByConfigIndex := make(map[string]map[string]*coreauth.Auth)
-	for _, p := range []string{"codex", "claude", "xai", "meta"} {
+	for _, p := range []string{"codex", "claude", "xai", "meta", "commandcode"} {
 		authByConfigIndex[p] = make(map[string]*coreauth.Auth)
 		for _, a := range authsByProvider[p] {
 			if a != nil && a.Attributes != nil {
@@ -569,7 +569,7 @@ func (h *Handler) injectV8APIKeyAuthIndexesLocked(root *yaml.Node, data []byte) 
 			continue
 		}
 
-		if providerName == "meta" {
+		if providerName == "meta" || providerName == "commandcode" {
 			validIdx := 0
 			for _, group := range groupsNode.Content {
 				if group == nil || group.Kind != yaml.MappingNode {
@@ -584,12 +584,12 @@ func (h *Handler) injectV8APIKeyAuthIndexesLocked(root *yaml.Node, data []byte) 
 						continue
 					}
 					apiKey := strings.TrimSpace(yamlMapScalar(keyNode, "api-key"))
-					if apiKey == "" || strings.HasPrefix(apiKey, "dca:") {
+					if apiKey == "" || (providerName == "meta" && strings.HasPrefix(apiKey, "dca:")) {
 						continue
 					}
 					targetIdx := strconv.Itoa(validIdx)
 					validIdx++
-					if a := authByConfigIndex["meta"][targetIdx]; a != nil {
+					if a := authByConfigIndex[providerName][targetIdx]; a != nil {
 						if idx := resolveAuthIndex(a); idx != "" {
 							setMapScalar(keyNode, "auth_index", idx)
 						}

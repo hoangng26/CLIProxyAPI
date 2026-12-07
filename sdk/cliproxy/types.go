@@ -72,6 +72,9 @@ type APIKeyClientResult struct {
 	// MetaKeyCount is the number of Meta API keys loaded
 	MetaKeyCount int
 
+	// CommandCodeKeyCount is the number of CommandCode API keys loaded
+	CommandCodeKeyCount int
+
 	// OpenAICompatCount is the number of OpenAI compatibility API keys loaded
 	OpenAICompatCount int
 }

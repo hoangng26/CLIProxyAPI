@@ -654,6 +654,7 @@ func configuredModelAliasEntries(cfg *internalconfig.Config, auth *Auth) []model
 		Codex:        KeyModelSource(cfg.CodexKey, codex),
 		XAI:          KeyModelSource(cfg.XAIKey, codex),
 		Meta:         KeyModelSource(cfg.MetaKey, codex),
+		CommandCode:  KeyModelSource(cfg.CommandCodeKey, codex),
 		Vertex:       KeyModelSource(cfg.VertexCompatAPIKey, func(k *internalconfig.VertexCompatKey) []internalconfig.VertexCompatModel { return k.Models }),
 		Compatibility: func(a *Auth, key, name string) []ModelAliasEntry {
 			if entry := ResolveOpenAICompatConfig(cfg.OpenAICompatibility, a, key, name); entry != nil {
@@ -807,6 +808,10 @@ func (m *Manager) rebuildAPIKeyModelAliasLocked(cfg *internalconfig.Config) {
 			}
 		case "meta":
 			if entry := resolveMetaAPIKeyConfig(cfg, auth); entry != nil {
+				compileAPIKeyModelAliasForModels(byAlias, entry.Models)
+			}
+		case "commandcode":
+			if entry := resolveCommandCodeAPIKeyConfig(cfg, auth); entry != nil {
 				compileAPIKeyModelAliasForModels(byAlias, entry.Models)
 			}
 		default:
@@ -970,6 +975,13 @@ func resolveMetaAPIKeyConfig(cfg *internalconfig.Config, auth *Auth) *internalco
 		return nil
 	}
 	return ResolveAPIKeyConfig(cfg.MetaKey, auth)
+}
+
+func resolveCommandCodeAPIKeyConfig(cfg *internalconfig.Config, auth *Auth) *internalconfig.CommandCodeKey {
+	if cfg == nil || isNonConfigSourceAuth(auth) {
+		return nil
+	}
+	return ResolveAPIKeyConfig(cfg.CommandCodeKey, auth)
 }
 
 type apiKeyModelAliasTable map[string]map[string]string

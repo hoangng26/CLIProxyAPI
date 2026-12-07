@@ -36,27 +36,29 @@ func (h *Handler) RefreshModelDefinitions(c *gin.Context) {
 	result, errRefresh := registry.RefreshModelCatalogsWithPolicyAndProxy(c.Request.Context(), sources, home, proxyURL)
 	if errRefresh != nil {
 		c.JSON(http.StatusBadGateway, gin.H{
-			"ok":                false,
-			"error":             errRefresh.Error(),
-			"catalog":           result.Catalog,
-			"codex_catalog":     result.CodexCatalog,
-			"devin_catalog":     result.DevinCatalog,
-			"sources":           result.Sources,
-			"catalogs":          result.Catalogs,
-			"changed_providers": result.ChangedProviders,
+			"ok":                  false,
+			"error":               errRefresh.Error(),
+			"catalog":             result.Catalog,
+			"codex_catalog":       result.CodexCatalog,
+			"devin_catalog":       result.DevinCatalog,
+			"commandcode_catalog": result.CommandCodeCatalog,
+			"sources":             result.Sources,
+			"catalogs":            result.Catalogs,
+			"changed_providers":   result.ChangedProviders,
 		})
 		return
 	}
 
 	c.JSON(http.StatusOK, gin.H{
-		"ok":                true,
-		"status":            "ok",
-		"catalog":           result.Catalog,
-		"codex_catalog":     result.CodexCatalog,
-		"devin_catalog":     result.DevinCatalog,
-		"sources":           result.Sources,
-		"catalogs":          result.Catalogs,
-		"changed_providers": result.ChangedProviders,
+		"ok":                  true,
+		"status":              "ok",
+		"catalog":             result.Catalog,
+		"codex_catalog":       result.CodexCatalog,
+		"devin_catalog":       result.DevinCatalog,
+		"commandcode_catalog": result.CommandCodeCatalog,
+		"sources":             result.Sources,
+		"catalogs":            result.Catalogs,
+		"changed_providers":   result.ChangedProviders,
 	})
 }
 
