@@ -463,6 +463,124 @@ func (cfg *Config) SanitizeLiteLLM() {
 	cfg.LiteLLM = out
 }
 
+func validateHTTPBaseURL(raw string) (string, error) {
+	trimmed := strings.TrimRight(strings.TrimSpace(raw), "/")
+	if trimmed == "" {
+		return "", fmt.Errorf("base-url must not be empty")
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil {
+		return "", fmt.Errorf("invalid base-url %q: %w", raw, err)
+	}
+	scheme := strings.ToLower(parsed.Scheme)
+	if (scheme != "http" && scheme != "https") || parsed.Host == "" {
+		return "", fmt.Errorf("base-url %q must be a valid http or https URL", raw)
+	}
+	return trimmed, nil
+}
+
+// ValidateOpenAIChatResponses validates OpenAI Chat-to-Responses provider entries,
+// requiring non-empty case-insensitive unique names and valid HTTP(S) base URLs.
+func (cfg *Config) ValidateOpenAIChatResponses() error {
+	if cfg == nil || len(cfg.OpenAIChatResponses) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(cfg.OpenAIChatResponses))
+	for i := range cfg.OpenAIChatResponses {
+		e := cfg.OpenAIChatResponses[i]
+		name := strings.TrimSpace(e.Name)
+		if name == "" {
+			return fmt.Errorf("openai-chat-responses[%d].name must not be empty", i)
+		}
+		lowerName := strings.ToLower(name)
+		if _, exists := seen[lowerName]; exists {
+			return fmt.Errorf("openai-chat-responses[%d].name %q is duplicated", i, name)
+		}
+		seen[lowerName] = struct{}{}
+		if _, errURL := validateHTTPBaseURL(e.BaseURL); errURL != nil {
+			return fmt.Errorf("openai-chat-responses[%d].base-url: %w", i, errURL)
+		}
+	}
+	return nil
+}
+
+// SanitizeOpenAIChatResponses normalizes OpenAI Chat-to-Responses provider entries,
+// dropping entries with empty or duplicate names or non-HTTP(S) base URLs, while
+// preserving keyless groups and normalizing fields, headers, models, pools, and keys.
+func (cfg *Config) SanitizeOpenAIChatResponses() {
+	if cfg == nil || len(cfg.OpenAIChatResponses) == 0 {
+		return
+	}
+	seen := make(map[string]struct{}, len(cfg.OpenAIChatResponses))
+	out := make([]OpenAIChatResponses, 0, len(cfg.OpenAIChatResponses))
+	for i := range cfg.OpenAIChatResponses {
+		e := cfg.OpenAIChatResponses[i]
+		e.Name = strings.TrimSpace(e.Name)
+		if e.Name == "" {
+			continue
+		}
+		lowerName := strings.ToLower(e.Name)
+		if _, exists := seen[lowerName]; exists {
+			continue
+		}
+		baseURL, errURL := validateHTTPBaseURL(e.BaseURL)
+		if errURL != nil {
+			continue
+		}
+		seen[lowerName] = struct{}{}
+		e.BaseURL = baseURL
+		e.Prefix = normalizeModelPrefix(e.Prefix)
+		e.Headers = NormalizeHeaders(e.Headers)
+		e.ConnectionPool = sanitizeProxyConnectionPool(e.ConnectionPool)
+		e.Models = sanitizeOpenAICompatibilityModels(e.Models)
+		e.APIKeyEntries = sanitizeOpenAIChatResponsesAPIKeys(e.APIKeyEntries)
+		out = append(out, e)
+	}
+	cfg.OpenAIChatResponses = out
+}
+
+func sanitizeProxyConnectionPool(pool *ProxyConnectionPoolConfig) *ProxyConnectionPoolConfig {
+	if pool == nil {
+		return nil
+	}
+	cp := *pool
+	cp.IdleConnTimeout = strings.TrimSpace(cp.IdleConnTimeout)
+	return &cp
+}
+
+func sanitizeOpenAICompatibilityModels(models []OpenAICompatibilityModel) []OpenAICompatibilityModel {
+	if len(models) == 0 {
+		return models
+	}
+	out := make([]OpenAICompatibilityModel, 0, len(models))
+	for i := range models {
+		m := models[i]
+		m.Name = strings.TrimSpace(m.Name)
+		m.Alias = strings.TrimSpace(m.Alias)
+		m.DisplayName = strings.TrimSpace(m.DisplayName)
+		if m.Name == "" && m.Alias == "" {
+			continue
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+func sanitizeOpenAIChatResponsesAPIKeys(entries []OpenAIChatResponsesAPIKey) []OpenAIChatResponsesAPIKey {
+	if len(entries) == 0 {
+		return entries
+	}
+	out := make([]OpenAIChatResponsesAPIKey, 0, len(entries))
+	for i := range entries {
+		k := entries[i]
+		k.APIKey = strings.TrimSpace(k.APIKey)
+		k.ProxyURL = strings.TrimSpace(k.ProxyURL)
+		k.ConnectionPool = sanitizeProxyConnectionPool(k.ConnectionPool)
+		out = append(out, k)
+	}
+	return out
+}
+
 // SanitizeCodexKeys removes Codex API key entries missing a BaseURL.
 // It trims whitespace and preserves order for remaining entries.
 func (cfg *Config) SanitizeCodexKeys() {

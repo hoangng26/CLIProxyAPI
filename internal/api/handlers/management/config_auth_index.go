@@ -2,11 +2,13 @@ package management
 
 import (
 	"fmt"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/constant"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/watcher/synthesizer"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	"gopkg.in/yaml.v3"
@@ -346,6 +348,90 @@ func formatCredentialDedupKey(key, base, proxyURL, prefix string, headers map[st
 	return b.String()
 }
 
+func isValidHTTPBaseURL(raw string) bool {
+	trimmed := strings.TrimRight(strings.TrimSpace(raw), "/")
+	if trimmed == "" {
+		return false
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil {
+		return false
+	}
+	scheme := strings.ToLower(parsed.Scheme)
+	return (scheme == "http" || scheme == "https") && parsed.Host != ""
+}
+
+func injectGroupProviderAuthIndexes(groupsNode *yaml.Node, auths []*coreauth.Auth, defaultProvider, providerPrefix string, requireNamedHTTPGroup bool, resolveAuthIndex func(*coreauth.Auth) string) {
+	if groupsNode == nil || groupsNode.Kind != yaml.SequenceNode {
+		return
+	}
+	seenNames := make(map[string]struct{})
+	validGroupIdx := 0
+	for _, group := range groupsNode.Content {
+		if group == nil || group.Kind != yaml.MappingNode {
+			continue
+		}
+		groupBase := strings.TrimSpace(yamlMapScalar(group, "base-url"))
+		if requireNamedHTTPGroup {
+			groupName := strings.TrimSpace(yamlMapScalar(group, "name"))
+			if groupName == "" || !isValidHTTPBaseURL(groupBase) {
+				continue
+			}
+			lowerName := strings.ToLower(groupName)
+			if _, exists := seenNames[lowerName]; exists {
+				continue
+			}
+			seenNames[lowerName] = struct{}{}
+		} else if groupBase == "" {
+			continue
+		}
+
+		targetGroupIdxStr := strconv.Itoa(validGroupIdx)
+		validGroupIdx++
+
+		isGroupAuth := func(a *coreauth.Auth) bool {
+			if a == nil || a.Attributes == nil {
+				return false
+			}
+			if a.Attributes["config_index"] != targetGroupIdxStr {
+				return false
+			}
+			return a.Provider == defaultProvider || strings.HasPrefix(a.Provider, providerPrefix)
+		}
+
+		keysNode := configV8Node(group, []string{"keys"})
+		if keysNode == nil || keysNode.Kind != yaml.SequenceNode || len(keysNode.Content) == 0 {
+			for _, a := range auths {
+				if isGroupAuth(a) && a.Attributes["api_key"] == "" {
+					if idx := resolveAuthIndex(a); idx != "" {
+						setMapScalar(group, "auth_index", idx)
+					}
+					break
+				}
+			}
+			continue
+		}
+
+		var groupAuths []*coreauth.Auth
+		for _, a := range auths {
+			if isGroupAuth(a) {
+				groupAuths = append(groupAuths, a)
+			}
+		}
+
+		for kIdx, keyNode := range keysNode.Content {
+			if keyNode == nil || keyNode.Kind != yaml.MappingNode {
+				continue
+			}
+			if kIdx < len(groupAuths) {
+				if idx := resolveAuthIndex(groupAuths[kIdx]); idx != "" {
+					setMapScalar(keyNode, "auth_index", idx)
+				}
+			}
+		}
+	}
+}
+
 func (h *Handler) injectV8APIKeyAuthIndexesLocked(root *yaml.Node, data []byte) {
 	if h == nil || root == nil || root.Kind != yaml.MappingNode {
 		return
@@ -451,63 +537,15 @@ func (h *Handler) injectV8APIKeyAuthIndexesLocked(root *yaml.Node, data []byte) 
 			continue
 		}
 
-		if providerName == "openai-compatibility" || providerName == "litellm" {
-			validGroupIdx := 0
-			for _, group := range groupsNode.Content {
-				if group == nil || group.Kind != yaml.MappingNode {
-					continue
-				}
-				groupBase := strings.TrimSpace(yamlMapScalar(group, "base-url"))
-				if groupBase == "" {
-					continue
-				}
-				targetGroupIdxStr := strconv.Itoa(validGroupIdx)
-				validGroupIdx++
-
-				isGroupAuth := func(a *coreauth.Auth) bool {
-					if a == nil || a.Attributes == nil {
-						return false
-					}
-					if a.Attributes["config_index"] != targetGroupIdxStr {
-						return false
-					}
-					if providerName == "litellm" {
-						return a.Provider == "litellm" || strings.HasPrefix(a.Provider, "litellm-")
-					}
-					return a.Provider == "openai-compatibility" || strings.HasPrefix(a.Provider, "openai-compatible-")
-				}
-
-				keysNode := configV8Node(group, []string{"keys"})
-				if keysNode == nil || keysNode.Kind != yaml.SequenceNode || len(keysNode.Content) == 0 {
-					for _, a := range auths {
-						if isGroupAuth(a) && a.Attributes["api_key"] == "" {
-							if idx := resolveAuthIndex(a); idx != "" {
-								setMapScalar(group, "auth_index", idx)
-							}
-							break
-						}
-					}
-					continue
-				}
-
-				var groupAuths []*coreauth.Auth
-				for _, a := range auths {
-					if isGroupAuth(a) {
-						groupAuths = append(groupAuths, a)
-					}
-				}
-
-				for kIdx, keyNode := range keysNode.Content {
-					if keyNode == nil || keyNode.Kind != yaml.MappingNode {
-						continue
-					}
-					if kIdx < len(groupAuths) {
-						if idx := resolveAuthIndex(groupAuths[kIdx]); idx != "" {
-							setMapScalar(keyNode, "auth_index", idx)
-						}
-					}
-				}
-			}
+		switch providerName {
+		case "openai-compatibility":
+			injectGroupProviderAuthIndexes(groupsNode, auths, "openai-compatibility", "openai-compatible-", false, resolveAuthIndex)
+			continue
+		case "litellm":
+			injectGroupProviderAuthIndexes(groupsNode, auths, "litellm", "litellm-", false, resolveAuthIndex)
+			continue
+		case constant.OpenAIChatResponses:
+			injectGroupProviderAuthIndexes(groupsNode, auths, constant.OpenAIChatResponses, constant.OpenAIChatResponses+"-", true, resolveAuthIndex)
 			continue
 		}
 

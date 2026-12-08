@@ -4,7 +4,6 @@ package executor
 
 import (
 	"bytes"
-	"compress/flate"
 	"container/list"
 	"context"
 	"fmt"
@@ -1384,28 +1383,7 @@ func (e *XAIWebsocketsExecutor) prepareResponsesWebsocketRequestDoc(ctx context.
 }
 
 func (e *XAIWebsocketsExecutor) dialXAIWebsocket(ctx context.Context, auth *cliproxyauth.Auth, wsURL string, headers http.Header) (*websocket.Conn, *websocketConnectionCloser, *http.Response, error) {
-	dialer := newProxyAwareWebsocketDialer(ctx, e.cfg, auth)
-	dialer.HandshakeTimeout = codexResponsesWebsocketHandshakeTO
-	dialer.EnableCompression = true
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	conn, resp, err := dialer.DialContext(ctx, wsURL, headers)
-	if err != nil {
-		cliproxyexecutor.MarkUpstreamAttempt(ctx)
-	}
-	closer := newWebsocketConnectionCloser(conn)
-	if conn != nil {
-		enabled := e.cfg == nil || e.cfg.Codex.WebsocketCompressionEnabled()
-		conn.EnableWriteCompression(enabled)
-		if enabled {
-			// Match Codex's stable flate level and shared compression escape hatch.
-			if errSetCompressionLevel := conn.SetCompressionLevel(flate.DefaultCompression); errSetCompressionLevel != nil {
-				log.Errorf("set xAI websocket compression level: %v", errSetCompressionLevel)
-			}
-		}
-	}
-	return conn, closer, resp, err
+	return dialProviderWebsocket(ctx, e.cfg, auth, wsURL, headers, "xAI")
 }
 
 func explicitXAIExecutionSessionID(req cliproxyexecutor.Request, opts cliproxyexecutor.Options) string {
@@ -2170,35 +2148,7 @@ func (e *XAIAutoExecutor) UpstreamDisconnectChan(sessionID string) <-chan error 
 }
 
 func xaiWebsocketsEnabled(auth *cliproxyauth.Auth) bool {
-	if auth == nil {
-		return false
-	}
-	if len(auth.Attributes) > 0 {
-		if raw := strings.TrimSpace(auth.Attributes["websockets"]); raw != "" {
-			parsed, errParse := strconv.ParseBool(raw)
-			if errParse == nil {
-				return parsed
-			}
-		}
-	}
-	if len(auth.Metadata) == 0 {
-		return false
-	}
-	raw, ok := auth.Metadata["websockets"]
-	if !ok || raw == nil {
-		return false
-	}
-	switch v := raw.(type) {
-	case bool:
-		return v
-	case string:
-		parsed, errParse := strconv.ParseBool(strings.TrimSpace(v))
-		if errParse == nil {
-			return parsed
-		}
-	default:
-	}
-	return false
+	return authWebsocketsEnabled(auth)
 }
 
 // SupportsApplyPatch requires both selectable transports to support the tool.

@@ -15,7 +15,9 @@ import (
 	xaiauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth/xai"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/clienterror"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/constant"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/proxyutil"
 	log "github.com/sirupsen/logrus"
@@ -933,16 +935,43 @@ func proxyURLFromAPIKeyConfig(cfg *config.Config, auth *coreauth.Auth) string {
 
 	attrs := auth.Attributes
 	compatName := ""
+	responsesName := ""
 	providerKey := ""
 	if len(attrs) > 0 {
 		compatName = strings.TrimSpace(attrs["compat_name"])
+		responsesName = strings.TrimSpace(attrs["responses_name"])
 		providerKey = strings.TrimSpace(attrs["provider_key"])
 	}
-	if compatName != "" || strings.EqualFold(strings.TrimSpace(auth.Provider), "openai-compatibility") || strings.EqualFold(strings.TrimSpace(auth.Provider), "litellm") || strings.HasPrefix(strings.ToLower(strings.TrimSpace(auth.Provider)), "litellm-") {
-		return resolveOpenAICompatAPIKeyProxyURL(cfg, auth, strings.TrimSpace(authAccount), providerKey, compatName)
+	provider := strings.ToLower(strings.TrimSpace(auth.Provider))
+	if responsesName != "" || provider == constant.OpenAIChatResponses || strings.HasPrefix(provider, constant.OpenAIChatResponses+"-") {
+		return resolveNamedGroupAPIKeyProxyURL(auth, strings.TrimSpace(authAccount), providerKey, responsesName, len(cfg.OpenAIChatResponses), func(i int) (string, bool, string, int, func(int) (string, string)) {
+			g := &cfg.OpenAIChatResponses[i]
+			return g.Name, g.Disabled, util.OpenAIChatResponsesProviderKey(g.Name), len(g.APIKeyEntries), func(j int) (string, string) {
+				e := &g.APIKeyEntries[j]
+				return e.APIKey, e.ProxyURL
+			}
+		})
+	}
+	if provider == constant.LiteLLM || strings.HasPrefix(provider, constant.LiteLLM+"-") {
+		return resolveNamedGroupAPIKeyProxyURL(auth, strings.TrimSpace(authAccount), providerKey, compatName, len(cfg.LiteLLM), func(i int) (string, bool, string, int, func(int) (string, string)) {
+			g := &cfg.LiteLLM[i]
+			return g.Name, g.Disabled, util.LiteLLMProviderKey(g.Name), len(g.APIKeyEntries), func(j int) (string, string) {
+				e := &g.APIKeyEntries[j]
+				return e.APIKey, e.ProxyURL
+			}
+		})
+	}
+	if compatName != "" || provider == "openai-compatibility" || strings.HasPrefix(provider, "openai-compatible-") {
+		return resolveNamedGroupAPIKeyProxyURL(auth, strings.TrimSpace(authAccount), providerKey, compatName, len(cfg.OpenAICompatibility), func(i int) (string, bool, string, int, func(int) (string, string)) {
+			g := &cfg.OpenAICompatibility[i]
+			return g.Name, g.Disabled, util.OpenAICompatibleProviderKey(g.Name), len(g.APIKeyEntries), func(j int) (string, string) {
+				e := &g.APIKeyEntries[j]
+				return e.APIKey, e.ProxyURL
+			}
+		})
 	}
 
-	switch strings.ToLower(strings.TrimSpace(auth.Provider)) {
+	switch provider {
 	case "gemini":
 		if entry := resolveAPIKeyConfig(cfg.GeminiKey, auth); entry != nil {
 			return strings.TrimSpace(entry.ProxyURL)
@@ -975,8 +1004,13 @@ func proxyURLFromAPIKeyConfig(cfg *config.Config, auth *coreauth.Auth) string {
 	return ""
 }
 
-func resolveOpenAICompatAPIKeyProxyURL(cfg *config.Config, auth *coreauth.Auth, apiKey, providerKey, compatName string) string {
-	if cfg == nil || auth == nil {
+func resolveNamedGroupAPIKeyProxyURL(
+	auth *coreauth.Auth,
+	apiKey, providerKey, groupAttrName string,
+	groupCount int,
+	groupAt func(int) (name string, disabled bool, derivedProviderKey string, entryCount int, entryAt func(int) (apiKey, proxyURL string)),
+) string {
+	if auth == nil || groupCount == 0 {
 		return ""
 	}
 	apiKey = strings.TrimSpace(apiKey)
@@ -984,7 +1018,7 @@ func resolveOpenAICompatAPIKeyProxyURL(cfg *config.Config, auth *coreauth.Auth, 
 		return ""
 	}
 	candidates := make([]string, 0, 3)
-	if v := strings.TrimSpace(compatName); v != "" {
+	if v := strings.TrimSpace(groupAttrName); v != "" {
 		candidates = append(candidates, v)
 	}
 	if v := strings.TrimSpace(providerKey); v != "" {
@@ -994,34 +1028,20 @@ func resolveOpenAICompatAPIKeyProxyURL(cfg *config.Config, auth *coreauth.Auth, 
 		candidates = append(candidates, v)
 	}
 
-	for i := range cfg.OpenAICompatibility {
-		compat := &cfg.OpenAICompatibility[i]
-		if compat.Disabled {
+	for i := 0; i < groupCount; i++ {
+		name, disabled, derivedProviderKey, entryCount, entryAt := groupAt(i)
+		if disabled {
 			continue
 		}
 		for _, candidate := range candidates {
-			if candidate != "" && strings.EqualFold(strings.TrimSpace(candidate), compat.Name) {
-				for j := range compat.APIKeyEntries {
-					entry := &compat.APIKeyEntries[j]
-					if strings.EqualFold(strings.TrimSpace(entry.APIKey), apiKey) {
-						return strings.TrimSpace(entry.ProxyURL)
-					}
-				}
-				return ""
+			if candidate == "" {
+				continue
 			}
-		}
-	}
-	for i := range cfg.LiteLLM {
-		group := &cfg.LiteLLM[i]
-		if group.Disabled {
-			continue
-		}
-		for _, candidate := range candidates {
-			if candidate != "" && strings.EqualFold(strings.TrimSpace(candidate), group.Name) {
-				for j := range group.APIKeyEntries {
-					entry := &group.APIKeyEntries[j]
-					if strings.EqualFold(strings.TrimSpace(entry.APIKey), apiKey) {
-						return strings.TrimSpace(entry.ProxyURL)
+			if strings.EqualFold(candidate, name) || (derivedProviderKey != "" && strings.EqualFold(candidate, derivedProviderKey)) {
+				for j := 0; j < entryCount; j++ {
+					entryKey, entryProxy := entryAt(j)
+					if strings.EqualFold(strings.TrimSpace(entryKey), apiKey) {
+						return strings.TrimSpace(entryProxy)
 					}
 				}
 				return ""

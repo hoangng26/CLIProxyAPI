@@ -89,9 +89,21 @@ func providerCoolingOverrideForAuth(auth *Auth, cfg *internalconfig.Config) (boo
 	}
 	providerKey := ""
 	compatName := ""
+	responsesName := ""
 	if auth.Attributes != nil {
 		providerKey = strings.TrimSpace(auth.Attributes["provider_key"])
 		compatName = strings.TrimSpace(auth.Attributes["compat_name"])
+		responsesName = strings.TrimSpace(auth.Attributes["responses_name"])
+	}
+	if responsesName != "" || provider == "openai-chat-responses" || strings.HasPrefix(provider, "openai-chat-responses-") {
+		if providerKey == "" {
+			providerKey = provider
+		}
+		entry := resolveOpenAIChatResponsesConfigForAuth(cfg, auth, providerKey, responsesName)
+		if entry == nil || entry.DisableCooling == nil {
+			return false, false
+		}
+		return *entry.DisableCooling, true
 	}
 	if isLiteLLMAuth(auth) {
 		entry := resolveLiteLLMConfigForAuth(cfg, auth, providerKey, compatName)

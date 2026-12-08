@@ -37,7 +37,7 @@ func validateCredentialWeightsNode(node *yaml.Node) error {
 			}
 			continue
 		}
-		if name == "openai-compatibility" || name == "litellm" {
+		if name == "openai-compatibility" || name == "litellm" || name == "openai-chat-responses" {
 			if errValidate := validateNamedGroupWeightNodes(value, name); errValidate != nil {
 				return errValidate
 			}
@@ -160,6 +160,14 @@ func (cfg *Config) ValidateCredentialWeights() error {
 			weight := cfg.LiteLLM[providerIndex].APIKeyEntries[keyIndex].Weight
 			if errValidate := ValidateCredentialWeight(weight); errValidate != nil {
 				return fmt.Errorf("litellm[%d].api-key-entries[%d].weight: %w", providerIndex, keyIndex, errValidate)
+			}
+		}
+	}
+	for providerIndex := range cfg.OpenAIChatResponses {
+		for keyIndex := range cfg.OpenAIChatResponses[providerIndex].APIKeyEntries {
+			weight := cfg.OpenAIChatResponses[providerIndex].APIKeyEntries[keyIndex].Weight
+			if errValidate := ValidateCredentialWeight(weight); errValidate != nil {
+				return fmt.Errorf("openai-chat-responses[%d].api-key-entries[%d].weight: %w", providerIndex, keyIndex, errValidate)
 			}
 		}
 	}

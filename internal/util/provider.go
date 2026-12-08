@@ -13,20 +13,30 @@ import (
 )
 
 const (
-	openAICompatibleProviderPrefix = "openai-compatible-"
-	liteLLMProviderPrefix          = "litellm-"
+	openAICompatibleProviderPrefix    = "openai-compatible-"
+	liteLLMProviderPrefix             = "litellm-"
+	openAIChatResponsesProviderPrefix = "openai-chat-responses-"
 )
 
-// OpenAICompatibleProviderKey returns the internal provider key for an OpenAI-compatible provider.
-func OpenAICompatibleProviderKey(name string) string {
+func namedProviderKey(name, defaultKey, prefix string) string {
 	name = strings.ToLower(strings.TrimSpace(name))
-	if name == "" || name == "openai-compatibility" || strings.HasPrefix(name, openAICompatibleProviderPrefix) {
+	if name == "" || name == defaultKey || strings.HasPrefix(name, prefix) {
 		if name == "" {
-			return "openai-compatibility"
+			return defaultKey
 		}
 		return name
 	}
-	return openAICompatibleProviderPrefix + name
+	return prefix + name
+}
+
+// OpenAICompatibleProviderKey returns the internal provider key for an OpenAI-compatible provider.
+func OpenAICompatibleProviderKey(name string) string {
+	return namedProviderKey(name, "openai-compatibility", openAICompatibleProviderPrefix)
+}
+
+// OpenAIChatResponsesProviderKey returns the internal provider key for an OpenAI Chat-to-Responses provider.
+func OpenAIChatResponsesProviderKey(name string) string {
+	return namedProviderKey(name, "openai-chat-responses", openAIChatResponsesProviderPrefix)
 }
 
 // LiteLLMProviderKey returns the internal provider key for a named LiteLLM Proxy provider.

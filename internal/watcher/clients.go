@@ -64,7 +64,8 @@ func (w *Watcher) reloadClients(rescanAuth bool, affectedOAuthProviders []string
 	}
 
 	geminiAPIKeyCount, vertexCompatAPIKeyCount, claudeAPIKeyCount, codexAPIKeyCount, xaiAPIKeyCount, metaAPIKeyCount, commandCodeAPIKeyCount, openAICompatCount, liteLLMCount := BuildAPIKeyClients(cfg)
-	totalAPIKeyClients := geminiAPIKeyCount + vertexCompatAPIKeyCount + claudeAPIKeyCount + codexAPIKeyCount + xaiAPIKeyCount + metaAPIKeyCount + commandCodeAPIKeyCount + openAICompatCount + liteLLMCount
+	openAIChatResponsesCount := CountOpenAIChatResponsesClients(cfg)
+	totalAPIKeyClients := geminiAPIKeyCount + vertexCompatAPIKeyCount + claudeAPIKeyCount + codexAPIKeyCount + xaiAPIKeyCount + metaAPIKeyCount + commandCodeAPIKeyCount + openAICompatCount + liteLLMCount + openAIChatResponsesCount
 	log.Debugf("loaded %d API key clients", totalAPIKeyClients)
 
 	var authFileCount int
@@ -211,7 +212,7 @@ func (w *Watcher) reloadClients(rescanAuth bool, affectedOAuthProviders []string
 		w.authRescanMu.Unlock()
 	}
 
-	totalNewClients := authFileCount + geminiAPIKeyCount + vertexCompatAPIKeyCount + claudeAPIKeyCount + codexAPIKeyCount + xaiAPIKeyCount + metaAPIKeyCount + commandCodeAPIKeyCount + openAICompatCount
+	totalNewClients := authFileCount + geminiAPIKeyCount + vertexCompatAPIKeyCount + claudeAPIKeyCount + codexAPIKeyCount + xaiAPIKeyCount + metaAPIKeyCount + commandCodeAPIKeyCount + openAICompatCount + openAIChatResponsesCount
 
 	if w.reloadCallback != nil {
 		log.Debugf("triggering server update callback before auth refresh")
@@ -221,7 +222,7 @@ func (w *Watcher) reloadClients(rescanAuth bool, affectedOAuthProviders []string
 	w.refreshAuthState(forceAuthRefresh)
 	redisqueue.NotifyUsageRefresh()
 
-	log.Infof("full client load complete - %d clients (%d auth files + %d Gemini API keys + %d Vertex API keys + %d Claude API keys + %d Codex keys + %d xAI keys + %d Meta API keys + %d CommandCode API keys + %d OpenAI-compat)",
+	log.Infof("full client load complete - %d clients (%d auth files + %d Gemini API keys + %d Vertex API keys + %d Claude API keys + %d Codex keys + %d xAI keys + %d Meta API keys + %d CommandCode API keys + %d OpenAI-compat + %d OpenAI-chat-responses)",
 		totalNewClients,
 		authFileCount,
 		geminiAPIKeyCount,
@@ -232,6 +233,7 @@ func (w *Watcher) reloadClients(rescanAuth bool, affectedOAuthProviders []string
 		metaAPIKeyCount,
 		commandCodeAPIKeyCount,
 		openAICompatCount,
+		openAIChatResponsesCount,
 	)
 }
 
@@ -624,6 +626,23 @@ func BuildAPIKeyClients(cfg *config.Config) (int, int, int, int, int, int, int, 
 		}
 	}
 	return geminiAPIKeyCount, vertexCompatAPIKeyCount, claudeAPIKeyCount, codexAPIKeyCount, xaiAPIKeyCount, metaAPIKeyCount, commandCodeAPIKeyCount, openAICompatCount, liteLLMCount
+}
+
+// CountOpenAIChatResponsesClients returns the number of active API key entries
+// configured across non-disabled openai-chat-responses provider groups.
+func CountOpenAIChatResponsesClients(cfg *config.Config) int {
+	if cfg == nil || len(cfg.OpenAIChatResponses) == 0 {
+		return 0
+	}
+	count := 0
+	for i := range cfg.OpenAIChatResponses {
+		entry := &cfg.OpenAIChatResponses[i]
+		if entry.Disabled {
+			continue
+		}
+		count += len(entry.APIKeyEntries)
+	}
+	return count
 }
 
 func (w *Watcher) persistConfigAsync() {
