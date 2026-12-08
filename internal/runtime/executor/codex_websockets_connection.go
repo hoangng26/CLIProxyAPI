@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -31,8 +32,8 @@ const (
 	codexResponsesWebsocketHandshakeTO     = 30 * time.Second
 )
 
-func (e *CodexWebsocketsExecutor) dialCodexWebsocket(ctx context.Context, auth *cliproxyauth.Auth, wsURL string, headers http.Header) (*websocket.Conn, *websocketConnectionCloser, *http.Response, error) {
-	dialer := newProxyAwareWebsocketDialer(ctx, e.cfg, auth)
+func dialProviderWebsocket(ctx context.Context, cfg *config.Config, auth *cliproxyauth.Auth, wsURL string, headers http.Header, logPrefix string) (*websocket.Conn, *websocketConnectionCloser, *http.Response, error) {
+	dialer := newProxyAwareWebsocketDialer(ctx, cfg, auth)
 	dialer.HandshakeTimeout = codexResponsesWebsocketHandshakeTO
 	dialer.EnableCompression = true
 	if ctx == nil {
@@ -44,16 +45,52 @@ func (e *CodexWebsocketsExecutor) dialCodexWebsocket(ctx context.Context, auth *
 	}
 	closer := newWebsocketConnectionCloser(conn)
 	if conn != nil {
-		enabled := e.cfg == nil || e.cfg.Codex.WebsocketCompressionEnabled()
+		enabled := cfg == nil || cfg.Codex.WebsocketCompressionEnabled()
 		conn.EnableWriteCompression(enabled)
 		if enabled {
 			// DefaultCompression avoids the fast flate tail path; configuration remains an escape hatch.
 			if errSetCompressionLevel := conn.SetCompressionLevel(flate.DefaultCompression); errSetCompressionLevel != nil {
-				log.Errorf("set Codex websocket compression level: %v", errSetCompressionLevel)
+				log.Errorf("set %s websocket compression level: %v", logPrefix, errSetCompressionLevel)
 			}
 		}
 	}
 	return conn, closer, resp, err
+}
+
+func (e *CodexWebsocketsExecutor) dialCodexWebsocket(ctx context.Context, auth *cliproxyauth.Auth, wsURL string, headers http.Header) (*websocket.Conn, *websocketConnectionCloser, *http.Response, error) {
+	return dialProviderWebsocket(ctx, e.cfg, auth, wsURL, headers, "Codex")
+}
+
+func authWebsocketsEnabled(auth *cliproxyauth.Auth) bool {
+	if auth == nil {
+		return false
+	}
+	if len(auth.Attributes) > 0 {
+		if raw := strings.TrimSpace(auth.Attributes["websockets"]); raw != "" {
+			parsed, errParse := strconv.ParseBool(raw)
+			if errParse == nil {
+				return parsed
+			}
+		}
+	}
+	if len(auth.Metadata) == 0 {
+		return false
+	}
+	raw, ok := auth.Metadata["websockets"]
+	if !ok || raw == nil {
+		return false
+	}
+	switch v := raw.(type) {
+	case bool:
+		return v
+	case string:
+		parsed, errParse := strconv.ParseBool(strings.TrimSpace(v))
+		if errParse == nil {
+			return parsed
+		}
+	default:
+	}
+	return false
 }
 
 func writeWebsocketPayloadMessage(provider string, sess *codexWebsocketSession, conn *websocket.Conn, payload []byte) error {

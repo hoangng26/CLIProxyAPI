@@ -72,6 +72,7 @@ var v8KeyFamilies = []configPath{
 	{"commandcode-api-key", "commandcode"},
 	{"openai-compatibility", "openai-compatibility"},
 	{"litellm", "litellm"},
+	{"openai-chat-responses", "openai-chat-responses"},
 }
 
 // CredentialKeyFamily describes a supported API-key group and its flat config key.
@@ -458,23 +459,20 @@ func ExpandV8Groups(groups *yaml.Node, provider string) (*yaml.Node, error) {
 		if err := validateWeightSequenceNode(keys, "api-keys."+provider+".keys"); err != nil {
 			return nil, err
 		}
-		if provider == "openai-compatibility" || provider == "litellm" {
+		if provider == "openai-compatibility" || provider == "litellm" || provider == "openai-chat-responses" {
 			if yamlPath(group, "disable-image-generation") != nil {
 				return nil, fmt.Errorf("api-keys.%s: unsupported group field disable-image-generation", provider)
 			}
 			item := deepCopyNode(group)
 			deleteYAMLPath(item, "keys")
-			deleteYAMLPath(item, "auth_index")
-			deleteYAMLPath(item, "auth-index")
 			cleanKeys := deepCopyNode(keys)
 			for _, k := range cleanKeys.Content {
 				if yamlPath(k, "disable-image-generation") != nil {
 					return nil, fmt.Errorf("api-keys.%s: unsupported key field disable-image-generation", provider)
 				}
-				deleteYAMLPath(k, "auth_index")
-				deleteYAMLPath(k, "auth-index")
 			}
 			setYAMLPath(item, "api-key-entries", cleanKeys)
+			stripNamedGroupAuthIndex(item, "api-key-entries")
 			out.Content = append(out.Content, item)
 			continue
 		}
@@ -547,13 +545,14 @@ func GroupLegacyKeys(keys *yaml.Node, provider string) *yaml.Node {
 	out := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
 	for index, entry := range keys.Content {
 		group := deepCopyNode(entry)
-		if provider == "openai-compatibility" || provider == "litellm" {
+		if provider == "openai-compatibility" || provider == "litellm" || provider == "openai-chat-responses" {
 			entries := yamlPath(group, "api-key-entries")
 			if entries == nil {
 				entries = &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
 			}
 			setYAMLPath(group, "keys", entries)
 			deleteYAMLPath(group, "api-key-entries")
+			stripNamedGroupAuthIndex(group, "keys")
 		} else {
 			group = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
 			setYAMLPath(group, "name", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: fmt.Sprintf("%s-%d", provider, index+1)})
@@ -1074,6 +1073,12 @@ func restoreV8Layout(root, layout *yaml.Node, original []byte, generated *yaml.N
 			}
 			groups = GroupLegacyKeys(keys, family.current)
 		}
+		if family.current == "openai-chat-responses" {
+			groups = deepCopyNode(groups)
+			for _, g := range groups.Content {
+				stripNamedGroupAuthIndex(g, "keys")
+			}
+		}
 		deleteYAMLPath(root, family.old)
 		setYAMLPath(root, "api-keys."+family.current, groups)
 	}
@@ -1234,5 +1239,19 @@ func ValidateV8Config(data []byte) error {
 	if errKVStore := cfg.KVStore.Validate(); errKVStore != nil {
 		return errKVStore
 	}
+	if errOCR := (*Config)(&cfg).ValidateOpenAIChatResponses(); errOCR != nil {
+		return errOCR
+	}
 	return nil
+}
+
+func stripNamedGroupAuthIndex(group *yaml.Node, keysField string) {
+	deleteYAMLPath(group, "auth_index")
+	deleteYAMLPath(group, "auth-index")
+	if keys := yamlPath(group, keysField); keys != nil && keys.Kind == yaml.SequenceNode {
+		for _, k := range keys.Content {
+			deleteYAMLPath(k, "auth_index")
+			deleteYAMLPath(k, "auth-index")
+		}
+	}
 }

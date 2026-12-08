@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/constant"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/pluginhost"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	sdkaccess "github.com/router-for-me/CLIProxyAPI/v8/sdk/access"
@@ -327,7 +328,13 @@ func modelRegistrationCategory(auth *coreauth.Auth) string {
 		return "unknown"
 	}
 	provider := strings.ToLower(strings.TrimSpace(auth.Provider))
-	if compatProviderKey, _, compatDetected := openAICompatInfoFromAuth(auth); compatDetected {
+	if responsesProviderKey, _, responsesDetected := openAIChatResponsesInfoFromAuth(auth); responsesDetected {
+		if responsesProviderKey != "" {
+			provider = responsesProviderKey
+		} else {
+			provider = constant.OpenAIChatResponses
+		}
+	} else if compatProviderKey, _, compatDetected := openAICompatInfoFromAuth(auth); compatDetected {
 		if compatProviderKey != "" {
 			provider = compatProviderKey
 		} else {
@@ -347,7 +354,9 @@ func modelRegistrationCategory(auth *coreauth.Auth) string {
 
 func modelRegistrationMaxWorkersForCategory(category string) int {
 	category = strings.ToLower(strings.TrimSpace(category))
-	if strings.HasPrefix(category, "openai-compatible-") || strings.HasPrefix(category, "openai-compatibility") {
+	if strings.HasPrefix(category, "openai-compatible-") ||
+		strings.HasPrefix(category, "openai-compatibility") ||
+		strings.HasPrefix(category, "openai-chat-responses") {
 		return modelRegistrationMaxWorkersOpenAICompatibility
 	}
 	return modelRegistrationMaxWorkersPerCategory

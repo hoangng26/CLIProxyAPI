@@ -36,4 +36,7 @@ const (
 
 	// LiteLLM represents the LiteLLM Proxy provider identifier.
 	LiteLLM = "litellm"
+
+	// OpenAIChatResponses represents the OpenAI Chat-to-Responses provider identifier.
+	OpenAIChatResponses = "openai-chat-responses"
 )

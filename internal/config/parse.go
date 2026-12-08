@@ -104,6 +104,9 @@ func validateStartupConfig(data []byte, optional bool) (*startupConfig, error) {
 	if errValidate := cfg.ValidateCredentialWeights(); errValidate != nil {
 		return nil, errValidate
 	}
+	if errValidate := cfg.ValidateOpenAIChatResponses(); errValidate != nil {
+		return nil, errValidate
+	}
 	if errValidate := cfg.Codex.LiveMediaRelay.Validate(); errValidate != nil {
 		return nil, errValidate
 	}
@@ -192,6 +195,7 @@ func (cfg *Config) sanitizeStartupConfig() {
 	cfg.SanitizeGoogleUltra()
 	cfg.SanitizeOpenAICompatibility()
 	cfg.SanitizeLiteLLM()
+	cfg.SanitizeOpenAIChatResponses()
 	cfg.OAuthExcludedModels = NormalizeOAuthExcludedModels(cfg.OAuthExcludedModels)
 	cfg.SanitizeOAuthModelAlias()
 	cfg.SanitizeOAuthSettings()

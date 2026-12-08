@@ -2,6 +2,7 @@ package cliproxy
 
 import (
 	"context"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -104,9 +105,16 @@ func (s *Service) registerModelsForAuthWithConfigAndCache(ctx context.Context, c
 		}
 		return s.registerResolvedModelsForAuthFenced(a, fence, liteLLMProviderKey, applyModelPrefixes(ms, a.Prefix, cfg.ForceModelPrefix))
 	}
-	compatProviderKey, compatDisplayName, compatDetected := openAICompatInfoFromAuth(a)
-	if compatDetected {
-		provider = "openai-compatibility"
+	responsesProviderKey, responsesDisplayName, responsesDetected := openAIChatResponsesInfoFromAuth(a)
+	var compatProviderKey, compatDisplayName string
+	var compatDetected bool
+	if responsesDetected {
+		provider = constant.OpenAIChatResponses
+	} else {
+		compatProviderKey, compatDisplayName, compatDetected = openAICompatInfoFromAuth(a)
+		if compatDetected {
+			provider = "openai-compatibility"
+		}
 	}
 	excluded := oauthExcludedModelsForConfig(cfg, provider, authKind)
 	// The "excluded_models" attribute holds only the credential's own exclusions.
@@ -261,109 +269,46 @@ func (s *Service) registerModelsForAuthWithConfigAndCache(ctx context.Context, c
 			}
 		}
 	default:
-		// Handle OpenAI-compatibility providers by name using config
+		// Handle OpenAI Chat-to-Responses and OpenAI-compatibility providers by name using config.
 		if cfg != nil {
-			providerKey := provider
-			compatName := strings.TrimSpace(a.Provider)
-			isCompatAuth := false
-			if compatDetected {
-				if compatProviderKey != "" {
-					providerKey = compatProviderKey
+			if responsesDetected || strings.EqualFold(provider, constant.OpenAIChatResponses) || (a.Attributes != nil && strings.TrimSpace(a.Attributes["responses_name"]) != "") {
+				var responsesCache *namedGroupRegistrationCache
+				if compatCache != nil && compatCache.cfg == cfg {
+					responsesCache = compatCache.responses
 				}
-				if compatDisplayName != "" {
-					compatName = compatDisplayName
-				}
-				isCompatAuth = true
-			}
-			if strings.EqualFold(providerKey, "openai-compatibility") {
-				isCompatAuth = true
-				if a.Attributes != nil {
-					if v := strings.TrimSpace(a.Attributes["compat_name"]); v != "" {
-						compatName = v
-					}
-					if v := strings.TrimSpace(a.Attributes["provider_key"]); v != "" {
-						providerKey = strings.ToLower(v)
-						isCompatAuth = true
-					}
-				}
-				if providerKey == "openai-compatibility" && compatName != "" {
-					providerKey = strings.ToLower(compatName)
-				}
-			} else if a.Attributes != nil {
-				if v := strings.TrimSpace(a.Attributes["compat_name"]); v != "" {
-					compatName = v
-					isCompatAuth = true
-				}
-				if v := strings.TrimSpace(a.Attributes["provider_key"]); v != "" {
-					providerKey = strings.ToLower(v)
-					isCompatAuth = true
-				}
-			}
-			registerCompat := func(compat *config.OpenAICompatibility) bool {
-				if compat == nil || compat.Disabled {
-					return false
-				}
-				isCompatAuth = true
-				ms := buildOpenAICompatibilityConfigModels(compat)
-				if providerKey == "" {
-					providerKey = "openai-compatibility"
-				}
-				if len(ms) > 0 {
-					ms = s.appendPluginModels(providerKey, ms, nil)
-					published = s.registerResolvedModelsForAuthFenced(a, fence, providerKey, applyModelPrefixes(ms, a.Prefix, cfg.ForceModelPrefix))
-				} else {
-					ms = s.appendPluginModels(providerKey, nil, nil)
-					if len(ms) > 0 {
-						published = s.registerResolvedModelsForAuthFenced(a, fence, providerKey, applyModelPrefixes(ms, a.Prefix, cfg.ForceModelPrefix))
-					} else {
-						published = s.unregisterModelsForAuthFenced(a, fence)
-					}
-				}
-				return true
-			}
-			allowConfigCompat := true
-			if a.AuthKind() == coreauth.AuthKindAPIKey {
-				if src := a.AuthSourceKind(); src != "" && src != coreauth.AuthSourceConfig {
-					allowConfigCompat = false
-				}
-			}
-			if allowConfigCompat && compatCache != nil && compatCache.cfg == cfg {
-				if cached, ok := compatCache.lookup(a, compatName); ok {
-					isCompatAuth = true
-					if providerKey == "" {
-						providerKey = cached.providerKey
-					}
-					if providerKey == "" {
-						providerKey = "openai-compatibility"
-					}
-					ms := cached.models
-					if len(ms) > 0 {
-						ms = s.appendPluginModels(providerKey, ms, nil)
-						published = s.registerResolvedModelsForAuthFenced(a, fence, providerKey, applyModelPrefixes(ms, a.Prefix, cfg.ForceModelPrefix))
-					} else {
-						ms = s.appendPluginModels(providerKey, nil, nil)
-						if len(ms) > 0 {
-							published = s.registerResolvedModelsForAuthFenced(a, fence, providerKey, applyModelPrefixes(ms, a.Prefix, cfg.ForceModelPrefix))
-						} else {
-							published = s.unregisterModelsForAuthFenced(a, fence)
-						}
-					}
+				if published, handled := registerNamedGroupModelsForAuth(s, cfg, a, fence, provider, namedGroupModelSpec[config.OpenAIChatResponses]{
+					defaultProvider: constant.OpenAIChatResponses,
+					nameAttrKey:     "responses_name",
+					detected:        responsesDetected,
+					providerKey:     responsesProviderKey,
+					displayName:     responsesDisplayName,
+					cache:           responsesCache,
+					entries:         cfg.OpenAIChatResponses,
+					getDisabled:     func(g *config.OpenAIChatResponses) bool { return g.Disabled },
+					getName:         func(g *config.OpenAIChatResponses) string { return g.Name },
+					getBaseURL:      func(g *config.OpenAIChatResponses) string { return g.BaseURL },
+					buildModels:     buildOpenAIChatResponsesConfigModels,
+				}); handled {
 					return published
 				}
 			}
-			if allowConfigCompat {
-				if compat := coreauth.ResolveCatalogOpenAICompatConfig(cfg.OpenAICompatibility, a, compatName); compat != nil && registerCompat(compat) {
-					return published
-				}
+			var compatSubCache *namedGroupRegistrationCache
+			if compatCache != nil && compatCache.cfg == cfg {
+				compatSubCache = compatCache.compat
 			}
-			if isCompatAuth {
-				models = s.appendPluginModels(providerKey, nil, nil)
-				if len(models) > 0 {
-					published = s.registerResolvedModelsForAuthFenced(a, fence, providerKey, applyModelPrefixes(models, a.Prefix, cfg.ForceModelPrefix))
-				} else {
-					// No matching provider found or models removed entirely; drop any prior registration.
-					published = s.unregisterModelsForAuthFenced(a, fence)
-				}
+			if published, handled := registerNamedGroupModelsForAuth(s, cfg, a, fence, provider, namedGroupModelSpec[config.OpenAICompatibility]{
+				defaultProvider: "openai-compatibility",
+				nameAttrKey:     "compat_name",
+				detected:        compatDetected,
+				providerKey:     compatProviderKey,
+				displayName:     compatDisplayName,
+				cache:           compatSubCache,
+				entries:         cfg.OpenAICompatibility,
+				getDisabled:     func(g *config.OpenAICompatibility) bool { return g.Disabled },
+				getName:         func(g *config.OpenAICompatibility) string { return g.Name },
+				getBaseURL:      func(g *config.OpenAICompatibility) string { return g.BaseURL },
+				buildModels:     buildOpenAICompatibilityConfigModels,
+			}); handled {
 				return published
 			}
 		}
@@ -479,6 +424,219 @@ func (s *Service) latestAuthForModelRegistration(authID string) (*coreauth.Auth,
 	return auth, true
 }
 
+func configEntryForAuthIndex[T any](auth *coreauth.Auth, entries []T) *T {
+	if auth == nil || auth.AuthSourceKind() != coreauth.AuthSourceConfig || auth.Attributes == nil {
+		return nil
+	}
+	index, errIndex := strconv.Atoi(strings.TrimSpace(auth.Attributes[coreauth.AttributeConfigIndex]))
+	if errIndex != nil || index < 0 || index >= len(entries) {
+		return nil
+	}
+	return &entries[index]
+}
+
+func authHasConfigIndex(auth *coreauth.Auth) bool {
+	if auth == nil || auth.AuthSourceKind() != coreauth.AuthSourceConfig || auth.Attributes == nil {
+		return false
+	}
+	return strings.TrimSpace(auth.Attributes[coreauth.AttributeConfigIndex]) != ""
+}
+
+func authAPIKeyCredentials(auth *coreauth.Auth) (apiKey, baseURL string) {
+	if auth == nil || auth.Attributes == nil {
+		return "", ""
+	}
+	return strings.TrimSpace(auth.Attributes["api_key"]), strings.TrimSpace(auth.Attributes["base_url"])
+}
+
+func configBaseURLsEqual(a, b string) bool {
+	a = strings.TrimSpace(a)
+	b = strings.TrimSpace(b)
+	if a == b {
+		return true
+	}
+	if a == "" || b == "" {
+		return false
+	}
+	parsedA, errA := url.Parse(a)
+	parsedB, errB := url.Parse(b)
+	if errA != nil || errB != nil || parsedA.Scheme == "" || parsedB.Scheme == "" || parsedA.Host == "" || parsedB.Host == "" {
+		return false
+	}
+	return strings.EqualFold(parsedA.Scheme, parsedB.Scheme) &&
+		strings.EqualFold(parsedA.Host, parsedB.Host) &&
+		parsedA.User.String() == parsedB.User.String() &&
+		parsedA.EscapedPath() == parsedB.EscapedPath() &&
+		parsedA.ForceQuery == parsedB.ForceQuery &&
+		parsedA.RawQuery == parsedB.RawQuery &&
+		parsedA.Fragment == parsedB.Fragment
+}
+
+func configAPIKeyMatchesConfigAuth(cfgKey, cfgBase, attrKey, attrBase string) bool {
+	cfgKey = strings.TrimSpace(cfgKey)
+	cfgBase = strings.TrimSpace(cfgBase)
+	if attrKey == "" && attrBase == "" {
+		return false
+	}
+	return cfgKey == attrKey && configBaseURLsEqual(cfgBase, attrBase)
+}
+
+func configAPIKeyMatchesLegacyAuth(cfgKey, cfgBase, attrKey, attrBase string) bool {
+	cfgKey = strings.TrimSpace(cfgKey)
+	cfgBase = strings.TrimSpace(cfgBase)
+	if attrKey != "" && attrBase != "" {
+		return cfgKey == attrKey && configBaseURLsEqual(cfgBase, attrBase)
+	}
+	if attrKey != "" {
+		return cfgKey == attrKey && cfgBase == ""
+	}
+	return attrBase != "" && configBaseURLsEqual(cfgBase, attrBase)
+}
+
+func openAICompatMatchesAuth(entryName, entryBaseURL, expectedName string, auth *coreauth.Auth) bool {
+	return openAINamedGroupMatchesAuth(entryName, entryBaseURL, expectedName, "openai-compatibility", auth)
+}
+
+func openAINamedGroupMatchesAuth(entryName, entryBaseURL, expectedName, defaultName string, auth *coreauth.Auth) bool {
+	entryName = strings.TrimSpace(entryName)
+	expectedName = strings.TrimSpace(expectedName)
+	var attrBase string
+	if auth != nil && auth.Attributes != nil {
+		attrBase = strings.TrimSpace(auth.Attributes["base_url"])
+	}
+	nameMatches := false
+	if entryName != "" && expectedName != "" {
+		nameMatches = strings.EqualFold(entryName, expectedName)
+	} else if entryName == "" && (expectedName == "" || strings.EqualFold(expectedName, defaultName)) {
+		nameMatches = attrBase != ""
+	}
+	if !nameMatches {
+		return false
+	}
+	if attrBase != "" {
+		return configBaseURLsEqual(entryBaseURL, attrBase)
+	}
+	return true
+}
+
+type namedGroupModelSpec[T any] struct {
+	defaultProvider string
+	nameAttrKey     string
+	detected        bool
+	providerKey     string
+	displayName     string
+	cache           *namedGroupRegistrationCache
+	entries         []T
+	getDisabled     func(*T) bool
+	getName         func(*T) string
+	getBaseURL      func(*T) string
+	buildModels     func(*T) []*ModelInfo
+}
+
+func registerNamedGroupModelsForAuth[T any](
+	s *Service,
+	cfg *config.Config,
+	a *coreauth.Auth,
+	fence modelRegistrationFence,
+	provider string,
+	spec namedGroupModelSpec[T],
+) (published bool, handled bool) {
+	providerKey := provider
+	groupName := strings.TrimSpace(a.Provider)
+	isGroupAuth := false
+	if spec.detected {
+		if spec.providerKey != "" {
+			providerKey = spec.providerKey
+		}
+		if spec.displayName != "" {
+			groupName = spec.displayName
+		}
+		isGroupAuth = true
+	}
+	if strings.EqualFold(providerKey, spec.defaultProvider) {
+		isGroupAuth = true
+		if a.Attributes != nil {
+			if v := strings.TrimSpace(a.Attributes[spec.nameAttrKey]); v != "" {
+				groupName = v
+			}
+			if v := strings.TrimSpace(a.Attributes["provider_key"]); v != "" {
+				providerKey = strings.ToLower(v)
+			}
+		}
+		if providerKey == spec.defaultProvider && groupName != "" {
+			providerKey = strings.ToLower(groupName)
+		}
+	} else if a.Attributes != nil {
+		if v := strings.TrimSpace(a.Attributes[spec.nameAttrKey]); v != "" {
+			groupName = v
+			isGroupAuth = true
+		}
+		if v := strings.TrimSpace(a.Attributes["provider_key"]); v != "" {
+			providerKey = strings.ToLower(v)
+			isGroupAuth = true
+		}
+	}
+
+	publishModels := func(targetProviderKey string, ms []*ModelInfo) bool {
+		if targetProviderKey == "" {
+			targetProviderKey = spec.defaultProvider
+		}
+		if len(ms) > 0 {
+			ms = s.appendPluginModels(targetProviderKey, ms, nil)
+			return s.registerResolvedModelsForAuthFenced(a, fence, targetProviderKey, applyModelPrefixes(ms, a.Prefix, cfg.ForceModelPrefix))
+		}
+		ms = s.appendPluginModels(targetProviderKey, nil, nil)
+		if len(ms) > 0 {
+			return s.registerResolvedModelsForAuthFenced(a, fence, targetProviderKey, applyModelPrefixes(ms, a.Prefix, cfg.ForceModelPrefix))
+		}
+		return s.unregisterModelsForAuthFenced(a, fence)
+	}
+
+	registerEntry := func(entry *T) bool {
+		if entry == nil || spec.getDisabled(entry) {
+			return false
+		}
+		isGroupAuth = true
+		published = publishModels(providerKey, spec.buildModels(entry))
+		return true
+	}
+
+	if spec.cache != nil && spec.cache.cfg == cfg {
+		if cached, ok := spec.cache.lookup(a, groupName); ok {
+			targetKey := providerKey
+			if targetKey == "" {
+				targetKey = cached.providerKey
+			}
+			return publishModels(targetKey, cached.models), true
+		}
+	}
+	if indexed := configEntryForAuthIndex(a, spec.entries); indexed != nil && openAINamedGroupMatchesAuth(spec.getName(indexed), spec.getBaseURL(indexed), groupName, spec.defaultProvider, a) && registerEntry(indexed) {
+		return published, true
+	}
+	var attrBase string
+	if a.Attributes != nil {
+		attrBase = strings.TrimSpace(a.Attributes["base_url"])
+	}
+	if attrBase != "" {
+		for i := range spec.entries {
+			entry := &spec.entries[i]
+			if openAINamedGroupMatchesAuth(spec.getName(entry), spec.getBaseURL(entry), groupName, spec.defaultProvider, a) && registerEntry(entry) {
+				return published, true
+			}
+		}
+	} else {
+		for i := range spec.entries {
+			entry := &spec.entries[i]
+			if strings.EqualFold(strings.TrimSpace(spec.getName(entry)), strings.TrimSpace(groupName)) && registerEntry(entry) {
+				return published, true
+			}
+		}
+	}
+	if isGroupAuth {
+		return publishModels(providerKey, nil), true
+	}
+	return false, false
+}
 func (s *Service) resolveConfigClaudeKey(auth *coreauth.Auth) *config.ClaudeKey {
 	return resolveConfigClaudeKeyForConfig(s.currentConfig(), auth)
 }
@@ -822,24 +980,24 @@ func buildLiteLLMConfigModels(group *config.LiteLLMProvider) []*ModelInfo {
 	return models
 }
 
-func buildOpenAICompatibilityConfigModels(compat *config.OpenAICompatibility) []*ModelInfo {
-	if compat == nil || len(compat.Models) == 0 {
+func buildNamedGroupConfigModels(groupName, defaultModelType string, allowImage bool, configuredModels []config.OpenAICompatibilityModel) []*ModelInfo {
+	if len(configuredModels) == 0 {
 		return nil
 	}
 	now := time.Now().Unix()
-	models := make([]*ModelInfo, 0, len(compat.Models))
-	for i := range compat.Models {
-		model := compat.Models[i]
-		modelType := "openai-compatibility"
-		if model.Image {
+	models := make([]*ModelInfo, 0, len(configuredModels))
+	for i := range configuredModels {
+		model := configuredModels[i]
+		modelType := defaultModelType
+		if allowImage && model.Image {
 			modelType = registry.OpenAIImageModelType
 		}
-		info := buildConfiguredModelInfo(model, compat.Name, modelType, now, strings.TrimSpace(model.Alias), false)
+		info := buildConfiguredModelInfo(model, groupName, modelType, now, strings.TrimSpace(model.Alias), false)
 		if info == nil {
 			continue
 		}
 		thinkingSupport := model.Thinking
-		if thinkingSupport == nil && !model.Image {
+		if thinkingSupport == nil && !(allowImage && model.Image) {
 			thinkingSupport = &registry.ThinkingSupport{Levels: []string{"low", "medium", "high"}}
 		}
 		if model.Thinking != nil {
@@ -854,6 +1012,20 @@ func buildOpenAICompatibilityConfigModels(compat *config.OpenAICompatibility) []
 		models = append(models, info)
 	}
 	return models
+}
+
+func buildOpenAICompatibilityConfigModels(compat *config.OpenAICompatibility) []*ModelInfo {
+	if compat == nil {
+		return nil
+	}
+	return buildNamedGroupConfigModels(compat.Name, "openai-compatibility", true, compat.Models)
+}
+
+func buildOpenAIChatResponsesConfigModels(group *config.OpenAIChatResponses) []*ModelInfo {
+	if group == nil {
+		return nil
+	}
+	return buildNamedGroupConfigModels(group.Name, constant.OpenAIChatResponses, false, group.Models)
 }
 
 func normalizeCompatConfigModalities(raw []string) []string {

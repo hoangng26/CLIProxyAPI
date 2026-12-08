@@ -10,6 +10,7 @@ import (
 
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/auth/copilot"
 	internalconfig "github.com/router-for-me/CLIProxyAPI/v8/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/constant"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/thinking"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
@@ -56,8 +57,22 @@ func isAPIKeyAuth(auth *Auth) bool {
 	return auth.AuthKind() == AuthKindAPIKey
 }
 
+func isConfiguredOpenAIChatResponsesAuth(auth *Auth) bool {
+	if !isConfiguredModelRoutingAuth(auth) {
+		return false
+	}
+	provider := strings.ToLower(strings.TrimSpace(auth.Provider))
+	if provider == constant.OpenAIChatResponses || strings.HasPrefix(provider, constant.OpenAIChatResponses+"-") {
+		return true
+	}
+	if auth.Attributes == nil {
+		return false
+	}
+	return strings.TrimSpace(auth.Attributes["responses_name"]) != ""
+}
+
 func isConfiguredOpenAICompatAuth(auth *Auth) bool {
-	if !isConfiguredModelRoutingAuth(auth) || isLiteLLMAuth(auth) {
+	if !isConfiguredModelRoutingAuth(auth) || isConfiguredOpenAIChatResponsesAuth(auth) || isLiteLLMAuth(auth) {
 		return false
 	}
 	if strings.EqualFold(strings.TrimSpace(auth.Provider), "openai-compatibility") {
@@ -69,19 +84,27 @@ func isConfiguredOpenAICompatAuth(auth *Auth) bool {
 	return strings.TrimSpace(auth.Attributes["compat_name"]) != ""
 }
 
-func openAICompatProviderKey(auth *Auth) string {
+func namedGroupProviderKey(auth *Auth, nameAttrKey string, providerKeyFn func(string) string) string {
 	if auth == nil {
 		return ""
 	}
 	if auth.Attributes != nil {
 		if providerKey := strings.TrimSpace(auth.Attributes["provider_key"]); providerKey != "" {
-			return util.OpenAICompatibleProviderKey(providerKey)
+			return providerKeyFn(providerKey)
 		}
-		if compatName := strings.TrimSpace(auth.Attributes["compat_name"]); compatName != "" {
-			return util.OpenAICompatibleProviderKey(compatName)
+		if groupName := strings.TrimSpace(auth.Attributes[nameAttrKey]); groupName != "" {
+			return providerKeyFn(groupName)
 		}
 	}
-	return util.OpenAICompatibleProviderKey(auth.Provider)
+	return providerKeyFn(auth.Provider)
+}
+
+func openAIChatResponsesProviderKey(auth *Auth) string {
+	return namedGroupProviderKey(auth, "responses_name", util.OpenAIChatResponsesProviderKey)
+}
+
+func openAICompatProviderKey(auth *Auth) string {
+	return namedGroupProviderKey(auth, "compat_name", util.OpenAICompatibleProviderKey)
 }
 
 func openAICompatModelPoolKey(auth *Auth, requestedModel string) string {
@@ -89,7 +112,11 @@ func openAICompatModelPoolKey(auth *Auth, requestedModel string) string {
 	if base == "" {
 		base = strings.TrimSpace(requestedModel)
 	}
-	return strings.ToLower(strings.TrimSpace(auth.ID)) + "|" + openAICompatProviderKey(auth) + "|" + strings.ToLower(base)
+	providerKey := openAICompatProviderKey(auth)
+	if isConfiguredOpenAIChatResponsesAuth(auth) {
+		providerKey = openAIChatResponsesProviderKey(auth)
+	}
+	return strings.ToLower(strings.TrimSpace(auth.ID)) + "|" + providerKey + "|" + strings.ToLower(base)
 }
 
 func (m *Manager) nextModelPoolOffset(auth *Auth, key string, size int) int {
@@ -151,9 +178,6 @@ func (m *Manager) resolveOpenAICompatUpstreamModelPool(auth *Auth, requestedMode
 }
 
 func resolveOpenAICompatUpstreamModelPool(cfg *internalconfig.Config, auth *Auth, requestedModel string) []string {
-	if !isConfiguredOpenAICompatAuth(auth) {
-		return nil
-	}
 	requestedModel = strings.TrimSpace(requestedModel)
 	if requestedModel == "" {
 		return nil
@@ -162,9 +186,25 @@ func resolveOpenAICompatUpstreamModelPool(cfg *internalconfig.Config, auth *Auth
 		cfg = &internalconfig.Config{}
 	}
 	providerKey := ""
+	if auth != nil && auth.Attributes != nil {
+		providerKey = strings.TrimSpace(auth.Attributes["provider_key"])
+	}
+	if isConfiguredOpenAIChatResponsesAuth(auth) {
+		responsesName := ""
+		if auth.Attributes != nil {
+			responsesName = strings.TrimSpace(auth.Attributes["responses_name"])
+		}
+		entry := resolveOpenAIChatResponsesConfigForAuth(cfg, auth, providerKey, responsesName)
+		if entry == nil {
+			return nil
+		}
+		return resolveModelAliasPoolFromConfigModels(requestedModel, ModelAliasEntries(entry.Models))
+	}
+	if !isConfiguredOpenAICompatAuth(auth) {
+		return nil
+	}
 	compatName := ""
 	if auth.Attributes != nil {
-		providerKey = strings.TrimSpace(auth.Attributes["provider_key"])
 		compatName = strings.TrimSpace(auth.Attributes["compat_name"])
 	}
 	entry := resolveOpenAICompatConfigForAuth(cfg, auth, providerKey, compatName)
@@ -658,6 +698,16 @@ func configuredModelAliasEntries(cfg *internalconfig.Config, auth *Auth) []model
 		CommandCode:  KeyModelSource(cfg.CommandCodeKey, codex),
 		Vertex:       KeyModelSource(cfg.VertexCompatAPIKey, func(k *internalconfig.VertexCompatKey) []internalconfig.VertexCompatModel { return k.Models }),
 		Compatibility: func(a *Auth, key, name string) []ModelAliasEntry {
+			if isConfiguredOpenAIChatResponsesAuth(a) {
+				responsesName := ""
+				if a.Attributes != nil {
+					responsesName = strings.TrimSpace(a.Attributes["responses_name"])
+				}
+				if entry := resolveOpenAIChatResponsesConfigForAuth(cfg, a, key, responsesName); entry != nil {
+					return ModelAliasEntries(entry.Models)
+				}
+				return nil
+			}
 			if isLiteLLMAuth(a) {
 				if entry := resolveLiteLLMConfigForAuth(cfg, a, key, name); entry != nil {
 					return ModelAliasEntries(entry.Models)
@@ -822,11 +872,23 @@ func (m *Manager) rebuildAPIKeyModelAliasLocked(cfg *internalconfig.Config) {
 				compileAPIKeyModelAliasForModels(byAlias, entry.Models)
 			}
 		default:
-			// OpenAI-compat uses config selection from auth.Attributes.
+			// Named provider groups (openai-chat-responses and openai-compatibility) use config selection from auth.Attributes.
 			providerKey := ""
-			compatName := ""
 			if auth.Attributes != nil {
 				providerKey = strings.TrimSpace(auth.Attributes["provider_key"])
+			}
+			if isConfiguredOpenAIChatResponsesAuth(auth) {
+				responsesName := ""
+				if auth.Attributes != nil {
+					responsesName = strings.TrimSpace(auth.Attributes["responses_name"])
+				}
+				if entry := resolveOpenAIChatResponsesConfigForAuth(cfg, auth, providerKey, responsesName); entry != nil {
+					compileAPIKeyModelAliasForModels(byAlias, entry.Models)
+				}
+				break
+			}
+			compatName := ""
+			if auth.Attributes != nil {
 				compatName = strings.TrimSpace(auth.Attributes["compat_name"])
 			}
 			if isLiteLLMAuth(auth) {
@@ -1059,6 +1121,102 @@ func resolveOpenAICompatConfigForAuth(cfg *internalconfig.Config, auth *Auth, pr
 		}
 	}
 	return ResolveOpenAICompatConfig(cfg.OpenAICompatibility, auth, providerKey, compatName)
+}
+
+func resolveNamedGroupConfigForAuth[T any](
+	groups []T,
+	auth *Auth,
+	providerKey, groupName string,
+	getName func(*T) string,
+	isDisabled func(*T) bool,
+	providerKeyFn func(string) string,
+) *T {
+	if len(groups) == 0 {
+		return nil
+	}
+	if auth != nil && auth.AuthSourceKind() == AuthSourceConfig && auth.Attributes != nil {
+		if index, errIndex := strconv.Atoi(strings.TrimSpace(auth.Attributes[AttributeConfigIndex])); errIndex == nil && index >= 0 && index < len(groups) && !isDisabled(&groups[index]) {
+			return &groups[index]
+		}
+	}
+	authProvider := ""
+	if auth != nil {
+		authProvider = auth.Provider
+	}
+	return resolveNamedGroupConfig(groups, providerKey, groupName, authProvider, getName, isDisabled, providerKeyFn)
+}
+
+func resolveNamedGroupConfig[T any](
+	groups []T,
+	providerKey, groupName, authProvider string,
+	getName func(*T) string,
+	isDisabled func(*T) bool,
+	providerKeyFn func(string) string,
+) *T {
+	if len(groups) == 0 {
+		return nil
+	}
+	candidates := make([]string, 0, 3)
+	if v := strings.TrimSpace(groupName); v != "" {
+		candidates = append(candidates, v)
+	}
+	if v := strings.TrimSpace(providerKey); v != "" {
+		candidates = append(candidates, v)
+	}
+	if v := strings.TrimSpace(authProvider); v != "" {
+		candidates = append(candidates, v)
+	}
+	for i := range groups {
+		group := &groups[i]
+		if isDisabled(group) {
+			continue
+		}
+		name := getName(group)
+		derivedKey := ""
+		if providerKeyFn != nil && strings.TrimSpace(name) != "" {
+			derivedKey = providerKeyFn(name)
+		}
+		for _, candidate := range candidates {
+			trimmed := strings.TrimSpace(candidate)
+			if trimmed == "" {
+				continue
+			}
+			if strings.EqualFold(trimmed, name) || (derivedKey != "" && strings.EqualFold(trimmed, derivedKey)) {
+				return group
+			}
+		}
+	}
+	return nil
+}
+
+func resolveOpenAIChatResponsesConfigForAuth(cfg *internalconfig.Config, auth *Auth, providerKey, responsesName string) *internalconfig.OpenAIChatResponses {
+	if cfg == nil {
+		return nil
+	}
+	return resolveNamedGroupConfigForAuth(
+		cfg.OpenAIChatResponses,
+		auth,
+		providerKey,
+		responsesName,
+		func(g *internalconfig.OpenAIChatResponses) string { return g.Name },
+		func(g *internalconfig.OpenAIChatResponses) bool { return g.Disabled },
+		util.OpenAIChatResponsesProviderKey,
+	)
+}
+
+func resolveOpenAIChatResponsesConfig(cfg *internalconfig.Config, providerKey, responsesName, authProvider string) *internalconfig.OpenAIChatResponses {
+	if cfg == nil {
+		return nil
+	}
+	return resolveNamedGroupConfig(
+		cfg.OpenAIChatResponses,
+		providerKey,
+		responsesName,
+		authProvider,
+		func(g *internalconfig.OpenAIChatResponses) string { return g.Name },
+		func(g *internalconfig.OpenAIChatResponses) bool { return g.Disabled },
+		util.OpenAIChatResponsesProviderKey,
+	)
 }
 
 // ModelAliasEntries adapts typed provider models to the common alias resolver.
