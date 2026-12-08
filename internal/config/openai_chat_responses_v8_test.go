@@ -5,8 +5,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"gopkg.in/yaml.v3"
 )
 
 func TestV8OpenAIChatResponsesRoundTripAndNormalization(t *testing.T) {
@@ -188,10 +186,6 @@ api-keys:
 	}
 
 	// Verify SaveConfigPreserveComments + LoadConfig round-trip on v8 YAML keeps keys and strips auth_index.
-	var doc yaml.Node
-	if err := yaml.Unmarshal(raw, &doc); err != nil {
-		t.Fatal(err)
-	}
 	cfgPath := filepath.Join(t.TempDir(), "config.yaml")
 	if err := os.WriteFile(cfgPath, raw, 0600); err != nil {
 		t.Fatal(err)

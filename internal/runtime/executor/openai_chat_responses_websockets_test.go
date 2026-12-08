@@ -18,6 +18,7 @@ import (
 	_ "github.com/router-for-me/CLIProxyAPI/v8/internal/translator"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/usage"
 	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
 )
 
@@ -523,7 +524,7 @@ func TestOpenAIChatResponsesAutoExecutor_WebsocketRoutingAndFallback(t *testing.
 				model := ojson.GetBytesNoCopy(payload, "model").String()
 				if model == "err-model" {
 					_ = conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"error","status":400,"error":{"type":"invalid_request_error","message":"bad ws request"}}`))
-					return
+					continue
 				}
 				_ = conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.completed","response":{"id":"resp_retry_2","object":"response","status":"completed","model":"gpt-5","output":[{"id":"msg_2","type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"Reconnected OK"}]}]}}`))
 			}
@@ -644,6 +645,284 @@ func TestOpenAIChatResponsesAutoExecutor_WebsocketRoutingAndFallback(t *testing.
 		}
 		if gotStreamErr == nil || !strings.Contains(gotStreamErr.Error(), "bad ws request") {
 			t.Fatalf("expected upstream error chunk containing 'bad ws request', got %v", gotStreamErr)
+		}
+	})
+
+	t.Run("non-stream Execute upstream error does not notify UpstreamDisconnectChan prematurely", func(t *testing.T) {
+		var upgradeCount atomic.Int32
+		var reqCount atomic.Int32
+
+		upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			upgradeCount.Add(1)
+			conn, errUpgrade := upgrader.Upgrade(w, r, nil)
+			if errUpgrade != nil {
+				t.Errorf("upgrade websocket: %v", errUpgrade)
+				return
+			}
+			defer func() { _ = conn.Close() }()
+
+			for {
+				_, payload, errRead := conn.ReadMessage()
+				if errRead != nil {
+					return
+				}
+				n := reqCount.Add(1)
+				model := ojson.GetBytesNoCopy(payload, "model").String()
+				if model == "err-model" {
+					_ = conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"error","status":400,"error":{"type":"invalid_request_error","message":"bad ws request"}}`))
+					continue
+				}
+				text := "Turn 1"
+				if n > 1 {
+					text = "Turn 3"
+				}
+				_ = conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.completed","response":{"id":"resp_ok","object":"response","status":"completed","model":"gpt-5","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"`+text+`"}]}]}}`))
+			}
+		}))
+		defer server.Close()
+
+		sessionID := "ocr-ws-nonstream-err-no-disc"
+		exec := NewOpenAIChatResponsesAutoExecutor("openai-chat-responses-ns-err", &config.Config{})
+		t.Cleanup(func() { exec.CloseExecutionSession(sessionID) })
+
+		auth := &cliproxyauth.Auth{
+			ID:       "auth-ns-err",
+			Provider: "openai-chat-responses-ns-err",
+			Attributes: map[string]string{
+				"base_url":   server.URL,
+				"api_key":    "sk-ns-err",
+				"websockets": "true",
+			},
+		}
+		wsCtx := cliproxyexecutor.WithDownstreamWebsocket(context.Background())
+		opts := cliproxyexecutor.Options{
+			SourceFormat:   sdktranslator.FormatOpenAIResponse,
+			ResponseFormat: sdktranslator.FormatOpenAIResponse,
+			Metadata:       map[string]any{cliproxyexecutor.ExecutionSessionMetadataKey: sessionID},
+		}
+
+		if _, err1 := exec.Execute(wsCtx, auth, cliproxyexecutor.Request{
+			Model:   "gpt-5",
+			Payload: []byte(`{"model":"gpt-5","input":"turn 1"}`),
+		}, opts); err1 != nil {
+			t.Fatalf("turn 1 Execute error = %v", err1)
+		}
+
+		discCh := exec.UpstreamDisconnectChan(sessionID)
+		if discCh == nil {
+			t.Fatal("expected non-nil UpstreamDisconnectChan")
+		}
+
+		_, err2 := exec.Execute(wsCtx, auth, cliproxyexecutor.Request{
+			Model:   "err-model",
+			Payload: []byte(`{"model":"err-model","input":"boom"}`),
+		}, opts)
+		if err2 == nil || !strings.Contains(err2.Error(), "bad ws request") {
+			t.Fatalf("expected upstream error containing 'bad ws request', got %v", err2)
+		}
+
+		select {
+		case errDisc, ok := <-discCh:
+			t.Fatalf("UpstreamDisconnectChan fired prematurely on non-stream upstream error: ok=%v err=%v", ok, errDisc)
+		default:
+		}
+
+		sess := exec.wsExec.getOrCreateSession(sessionID)
+		sess.connMu.Lock()
+		connAfterErr := sess.conn
+		sess.connMu.Unlock()
+		if connAfterErr != nil {
+			t.Fatal("expected sess.conn to be invalidated after upstream error")
+		}
+
+		resp3, err3 := exec.Execute(wsCtx, auth, cliproxyexecutor.Request{
+			Model:   "gpt-5",
+			Payload: []byte(`{"model":"gpt-5","input":"turn 3"}`),
+		}, opts)
+		if err3 != nil {
+			t.Fatalf("turn 3 Execute after reconnect error = %v", err3)
+		}
+		if !strings.Contains(string(resp3.Payload), "Turn 3") {
+			t.Fatalf("expected Turn 3 payload, got %s", resp3.Payload)
+		}
+		if got := upgradeCount.Load(); got != 2 {
+			t.Fatalf("upgradeCount = %d, want 2 (reconnected after invalidation)", got)
+		}
+	})
+
+	t.Run("ExecuteStream emits usage record via EnsurePublished when response.completed omits usage", func(t *testing.T) {
+		const provider = "openai-chat-responses-ws-usage"
+		const authID = "auth-ws-usage"
+
+		capture := &ocrUsageCapture{provider: provider, authID: authID, records: make(chan usage.Record, 4)}
+		usage.RegisterNamedPlugin(t.Name(), capture)
+		t.Cleanup(func() { usage.RegisterNamedPlugin(t.Name(), ocrUsageNoop{}) })
+
+		upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			conn, errUpgrade := upgrader.Upgrade(w, r, nil)
+			if errUpgrade != nil {
+				t.Errorf("upgrade websocket: %v", errUpgrade)
+				return
+			}
+			defer func() { _ = conn.Close() }()
+
+			if _, _, errRead := conn.ReadMessage(); errRead != nil {
+				return
+			}
+			_ = conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.completed","response":{"id":"resp_ws_no_usage","object":"response","status":"completed","model":"gpt-5","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}]}}`))
+		}))
+		defer server.Close()
+
+		exec := NewOpenAIChatResponsesAutoExecutor(provider, &config.Config{})
+		auth := &cliproxyauth.Auth{
+			ID:       authID,
+			Provider: provider,
+			Attributes: map[string]string{
+				"base_url":   server.URL,
+				"api_key":    "sk-ws-usage",
+				"websockets": "true",
+			},
+		}
+
+		res, err := exec.ExecuteStream(cliproxyexecutor.WithDownstreamWebsocket(context.Background()), auth, cliproxyexecutor.Request{
+			Model:   "gpt-5",
+			Payload: []byte(`{"model":"gpt-5","input":"hello"}`),
+		}, cliproxyexecutor.Options{
+			SourceFormat:   sdktranslator.FormatOpenAIResponse,
+			ResponseFormat: sdktranslator.FormatOpenAIResponse,
+			Stream:         true,
+		})
+		if err != nil {
+			t.Fatalf("ExecuteStream() error = %v", err)
+		}
+		for ch := range res.Chunks {
+			if ch.Err != nil {
+				t.Fatalf("unexpected chunk error = %v", ch.Err)
+			}
+		}
+
+		select {
+		case record := <-capture.records:
+			if record.Failed {
+				t.Fatalf("expected non-failed usage record, got failed: %+v", record.Fail)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for EnsurePublished usage record when WS response.completed omitted usage")
+		}
+	})
+
+	t.Run("apply_patch invalid tool arguments invalidate persistent upstream connection", func(t *testing.T) {
+		var upgradeCount atomic.Int32
+		var turnCount atomic.Int32
+
+		upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			upgradeCount.Add(1)
+			conn, errUpgrade := upgrader.Upgrade(w, r, nil)
+			if errUpgrade != nil {
+				t.Errorf("upgrade websocket: %v", errUpgrade)
+				return
+			}
+			defer func() { _ = conn.Close() }()
+
+			for {
+				if _, _, errRead := conn.ReadMessage(); errRead != nil {
+					return
+				}
+				n := turnCount.Add(1)
+				if n == 2 {
+					_ = conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","id":"fc_bad","call_id":"call_bad","name":"apply_patch","arguments":""}}`))
+					_ = conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.function_call_arguments.done","item_id":"fc_bad","output_index":0,"arguments":"{\"input\":7}"}`))
+					_ = conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.output_item.done","output_index":0,"item":{"type":"function_call","id":"fc_bad","call_id":"call_bad","name":"apply_patch","arguments":"{\"input\":7}"}}`))
+					continue
+				}
+				_ = conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.completed","response":{"id":"resp_patch_ok","object":"response","status":"completed","model":"gpt-5","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}]}}`))
+			}
+		}))
+		defer server.Close()
+
+		sessionID := "ocr-ws-apply-patch-invalidate"
+		exec := NewOpenAIChatResponsesAutoExecutor("openai-chat-responses-patch", &config.Config{})
+		t.Cleanup(func() { exec.CloseExecutionSession(sessionID) })
+
+		auth := &cliproxyauth.Auth{
+			ID:       "auth-patch-ws",
+			Provider: "openai-chat-responses-patch",
+			Attributes: map[string]string{
+				"base_url":   server.URL,
+				"api_key":    "sk-patch",
+				"websockets": "true",
+			},
+		}
+		wsCtx := cliproxyexecutor.WithDownstreamWebsocket(context.Background())
+		opts := cliproxyexecutor.Options{
+			SourceFormat:   sdktranslator.FormatOpenAIResponse,
+			ResponseFormat: sdktranslator.FormatOpenAIResponse,
+			Stream:         true,
+			Metadata:       map[string]any{cliproxyexecutor.ExecutionSessionMetadataKey: sessionID},
+		}
+
+		res1, err1 := exec.ExecuteStream(wsCtx, auth, cliproxyexecutor.Request{
+			Model:   "gpt-5",
+			Payload: []byte(`{"model":"gpt-5","input":"turn 1"}`),
+		}, opts)
+		if err1 != nil {
+			t.Fatalf("turn 1 ExecuteStream error = %v", err1)
+		}
+		for ch := range res1.Chunks {
+			if ch.Err != nil {
+				t.Fatalf("turn 1 chunk err = %v", ch.Err)
+			}
+		}
+
+		discCh := exec.UpstreamDisconnectChan(sessionID)
+		res2, err2 := exec.ExecuteStream(wsCtx, auth, cliproxyexecutor.Request{
+			Model:   "gpt-5",
+			Payload: []byte(`{"model":"gpt-5","input":"patch","tools":[{"type":"custom","name":"apply_patch"}]}`),
+		}, opts)
+		if err2 != nil {
+			t.Fatalf("turn 2 ExecuteStream start error = %v", err2)
+		}
+		var patchErr error
+		for ch := range res2.Chunks {
+			if ch.Err != nil {
+				patchErr = ch.Err
+			}
+		}
+		if patchErr == nil || !strings.Contains(patchErr.Error(), "Invalid apply_patch tool arguments") {
+			t.Fatalf("expected apply_patch invalid arguments error, got %v", patchErr)
+		}
+
+		select {
+		case errDisc, ok := <-discCh:
+			t.Fatalf("UpstreamDisconnectChan fired unexpectedly on apply_patch invalidation: ok=%v err=%v", ok, errDisc)
+		default:
+		}
+
+		sess := exec.wsExec.getOrCreateSession(sessionID)
+		sess.connMu.Lock()
+		connAfterPatchErr := sess.conn
+		sess.connMu.Unlock()
+		if connAfterPatchErr != nil {
+			t.Fatal("expected sess.conn to be invalidated after apply_patch failure")
+		}
+
+		res3, err3 := exec.ExecuteStream(wsCtx, auth, cliproxyexecutor.Request{
+			Model:   "gpt-5",
+			Payload: []byte(`{"model":"gpt-5","input":"turn 3"}`),
+		}, opts)
+		if err3 != nil {
+			t.Fatalf("turn 3 ExecuteStream error = %v", err3)
+		}
+		for ch := range res3.Chunks {
+			if ch.Err != nil {
+				t.Fatalf("turn 3 chunk err = %v", ch.Err)
+			}
+		}
+		if got := upgradeCount.Load(); got != 2 {
+			t.Fatalf("upgradeCount = %d, want 2 (reconnected after apply_patch invalidation)", got)
 		}
 	})
 }

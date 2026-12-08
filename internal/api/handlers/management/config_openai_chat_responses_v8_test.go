@@ -89,7 +89,7 @@ api-keys:
 
 	h := &Handler{cfg: cfg, configFilePath: path, authManager: manager}
 	router := gin.New()
-	for _, method := range []string{http.MethodGet, http.MethodPut, http.MethodPatch} {
+	for _, method := range []string{http.MethodGet, http.MethodPut, http.MethodPatch, http.MethodDelete} {
 		router.Handle(method, "/v8/management/config", h.ConfigV8)
 		router.Handle(method, "/v8/management/config.yaml", h.ConfigV8)
 		router.Handle(method, "/v8/management/config/*path", h.ConfigV8)
@@ -202,6 +202,13 @@ api-keys:
 	if len(loadedAfterPut.OpenAIChatResponses[2].APIKeyEntries) != 0 || loadedAfterPut.OpenAIChatResponses[2].Name != "KeylessResponses" {
 		t.Fatalf("keyless group not preserved after PUT: %+v", loadedAfterPut.OpenAIChatResponses[2])
 	}
+	if !loadedAfterPut.OpenAIChatResponses[0].Websockets ||
+		loadedAfterPut.OpenAIChatResponses[0].APIKeyEntries[0].Websockets != nil ||
+		loadedAfterPut.OpenAIChatResponses[0].APIKeyEntries[1].Websockets == nil ||
+		*loadedAfterPut.OpenAIChatResponses[0].APIKeyEntries[1].Websockets ||
+		!loadedAfterPut.OpenAIChatResponses[2].Websockets {
+		t.Fatalf("websockets flags not preserved after PUT: %+v", loadedAfterPut.OpenAIChatResponses)
+	}
 
 	// 5. PATCH at root with valid ETag preserves api-key, keyless group, and omits auth_index in YAML
 	patchPayload := map[string]any{
@@ -234,6 +241,40 @@ api-keys:
 	}
 	if loadedAfterPatch.OpenAIChatResponses[0].APIKeyEntries[0].APIKey != "sk-ocr-1" {
 		t.Fatalf("api-key not preserved after PATCH: %+v", loadedAfterPatch.OpenAIChatResponses[0].APIKeyEntries)
+	}
+	if !loadedAfterPatch.OpenAIChatResponses[0].Websockets ||
+		loadedAfterPatch.OpenAIChatResponses[0].APIKeyEntries[0].Websockets != nil ||
+		loadedAfterPatch.OpenAIChatResponses[0].APIKeyEntries[1].Websockets == nil ||
+		*loadedAfterPatch.OpenAIChatResponses[0].APIKeyEntries[1].Websockets ||
+		!loadedAfterPatch.OpenAIChatResponses[2].Websockets {
+		t.Fatalf("websockets flags not preserved after PATCH: %+v", loadedAfterPatch.OpenAIChatResponses)
+	}
+
+	// 6. DELETE /v8/management/config/api-keys/openai-chat-responses with valid ETag removes the family
+	etagAfterPatch := patchRec.Header().Get("ETag")
+	if etagAfterPatch == "" {
+		t.Fatal("expected non-empty ETag after PATCH")
+	}
+	delRec := httptest.NewRecorder()
+	delReq := httptest.NewRequest(http.MethodDelete, "/v8/management/config/api-keys/openai-chat-responses", nil)
+	delReq.Header.Set("If-Match", etagAfterPatch)
+	router.ServeHTTP(delRec, delReq)
+	if delRec.Code != http.StatusOK {
+		t.Fatalf("DELETE with ETag status = %d, body = %s", delRec.Code, delRec.Body.String())
+	}
+	savedAfterDelete, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := config.ValidateV8Config(savedAfterDelete); err != nil {
+		t.Fatalf("ValidateV8Config after DELETE failed: %v", err)
+	}
+	loadedAfterDelete, err := config.LoadConfig(path)
+	if err != nil {
+		t.Fatalf("LoadConfig after DELETE failed: %v", err)
+	}
+	if len(loadedAfterDelete.OpenAIChatResponses) != 0 {
+		t.Fatalf("expected OpenAIChatResponses to be empty after DELETE, got %+v", loadedAfterDelete.OpenAIChatResponses)
 	}
 }
 

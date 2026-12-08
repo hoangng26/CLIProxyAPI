@@ -173,8 +173,8 @@ func (e *OpenAIChatResponsesWebsocketsExecutor) applyWebsocketHeaders(ctx contex
 		}
 	}
 
-	betaHeader := strings.TrimSpace(headers.Get("OpenAI-Beta"))
-	if betaHeader == "" && ginHeaders != nil {
+	var betaHeader string
+	if ginHeaders != nil {
 		betaHeader = strings.TrimSpace(ginHeaders.Get("OpenAI-Beta"))
 	}
 	if betaHeader == "" || !strings.Contains(betaHeader, "responses_websockets=") {
@@ -353,7 +353,7 @@ func (e *OpenAIChatResponsesWebsocketsExecutor) Execute(ctx context.Context, aut
 		helps.EmitWebSocketResponseEvent(ctx, opts, auth, e.Identifier(), req.Model, payload)
 
 		if wsErr, ok := parseOpenAIChatResponsesWebsocketError(payload); ok {
-			e.invalidateUpstreamConn(sess, conn, "upstream_error", wsErr)
+			e.invalidateUpstreamConnWithoutDisconnectNotify(sess, conn, "upstream_error", wsErr)
 			helps.RecordAPIWebsocketError(ctx, e.cfg, "upstream_error", wsErr)
 			return resp, wsErr
 		}
@@ -529,7 +529,9 @@ func (e *OpenAIChatResponsesWebsocketsExecutor) ExecuteStream(ctx context.Contex
 				}
 				return
 			}
-			streamUsage.Publish(ctx, reporter)
+			if !streamUsage.Publish(ctx, reporter) && terminalDelivered {
+				reporter.EnsurePublished(ctx)
+			}
 		}()
 
 		send := func(chunk cliproxyexecutor.StreamChunk) bool {
@@ -584,6 +586,9 @@ func (e *OpenAIChatResponsesWebsocketsExecutor) ExecuteStream(ctx context.Contex
 			}
 			if helps.StopApplyPatchStreamWithUsage(ctx, param, reporter, &streamUsage, out, statusErr{code: http.StatusBadGateway, msg: helps.ApplyPatchUpstreamErrorMessage}) {
 				terminateReason = "invalid_tool_arguments"
+				if sess != nil {
+					e.invalidateUpstreamConnWithoutDisconnectNotify(sess, conn, terminateReason, statusErr{code: http.StatusBadGateway, msg: helps.ApplyPatchUpstreamErrorMessage})
+				}
 				return 0, false
 			}
 			return len(chunks), true

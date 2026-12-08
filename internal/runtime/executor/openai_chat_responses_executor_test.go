@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/MoeForge/moego/ojson"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
@@ -18,6 +19,7 @@ import (
 	_ "github.com/router-for-me/CLIProxyAPI/v8/internal/translator"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/usage"
 	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
 )
 
@@ -828,4 +830,76 @@ func TestOpenAIChatResponsesExecutor_PromptCacheKeyCompatAndStreamErrors(t *test
 			t.Fatalf("expected streamTruncated statusErr, got %v", sawTruncErr)
 		}
 	})
+}
+
+type ocrUsageCapture struct {
+	provider string
+	authID   string
+	records  chan usage.Record
+}
+
+func (c *ocrUsageCapture) HandleUsage(_ context.Context, record usage.Record) {
+	if c == nil || record.Provider != c.provider || record.AuthID != c.authID {
+		return
+	}
+	select {
+	case c.records <- record:
+	default:
+	}
+}
+
+type ocrUsageNoop struct{}
+
+func (ocrUsageNoop) HandleUsage(context.Context, usage.Record) {}
+
+func TestOpenAIChatResponsesExecutor_StreamPublishesUsageWhenOmitted(t *testing.T) {
+	const provider = "openai-chat-responses-usage-http"
+	const authID = "auth-usage-http"
+
+	capture := &ocrUsageCapture{provider: provider, authID: authID, records: make(chan usage.Record, 4)}
+	usage.RegisterNamedPlugin(t.Name(), capture)
+	t.Cleanup(func() { usage.RegisterNamedPlugin(t.Name(), ocrUsageNoop{}) })
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_no_usage\",\"object\":\"response\",\"status\":\"completed\",\"model\":\"gpt-5\",\"output\":[{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"ok\"}]}]}}\n\n")
+	}))
+	defer server.Close()
+
+	exec := NewOpenAIChatResponsesExecutor(provider, &config.Config{})
+	auth := &cliproxyauth.Auth{
+		ID:       authID,
+		Provider: provider,
+		Attributes: map[string]string{
+			"base_url": server.URL,
+			"api_key":  "sk-usage-http",
+		},
+	}
+
+	res, err := exec.ExecuteStream(context.Background(), auth, cliproxyexecutor.Request{
+		Model:   "gpt-5",
+		Payload: []byte(`{"model":"gpt-5","input":"hello"}`),
+	}, cliproxyexecutor.Options{
+		SourceFormat:   sdktranslator.FormatOpenAIResponse,
+		ResponseFormat: sdktranslator.FormatOpenAIResponse,
+		Stream:         true,
+	})
+	if err != nil {
+		t.Fatalf("ExecuteStream() error = %v", err)
+	}
+	for ch := range res.Chunks {
+		if ch.Err != nil {
+			t.Fatalf("unexpected chunk error = %v", ch.Err)
+		}
+	}
+
+	select {
+	case record := <-capture.records:
+		if record.Failed {
+			t.Fatalf("expected non-failed usage record, got failed: %+v", record.Fail)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for EnsurePublished usage record when upstream omitted usage")
+	}
 }

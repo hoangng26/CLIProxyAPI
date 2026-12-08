@@ -93,7 +93,9 @@ func (e *OpenAIChatResponsesExecutor) ExecuteStream(ctx context.Context, auth *c
 				}
 				return
 			}
-			streamUsage.Publish(ctx, reporter)
+			if !streamUsage.Publish(ctx, reporter) && terminalDelivered {
+				reporter.EnsurePublished(ctx)
+			}
 		}()
 
 		var param any
