@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/constant"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/watcher"
@@ -783,6 +784,45 @@ func resolveCooldownStateAuthDir(cfg *config.Config) (string, error) {
 	return authDir, nil
 }
 
+func openAIChatResponsesInfoFromAuth(a *coreauth.Auth) (providerKey string, responsesName string, ok bool) {
+	if a == nil {
+		return "", "", false
+	}
+	if len(a.Attributes) > 0 {
+		providerKey = strings.TrimSpace(a.Attributes["provider_key"])
+		responsesName = strings.TrimSpace(a.Attributes["responses_name"])
+		if responsesName != "" {
+			if providerKey == "" {
+				providerKey = responsesName
+			}
+			return util.OpenAIChatResponsesProviderKey(providerKey), responsesName, true
+		}
+	}
+	provider := strings.TrimSpace(a.Provider)
+	lowerProvider := strings.ToLower(provider)
+	switch {
+	case lowerProvider == constant.OpenAIChatResponses:
+		responsesName = strings.TrimSpace(a.Label)
+		if providerKey == "" {
+			providerKey = responsesName
+		}
+		if providerKey == "" {
+			providerKey = constant.OpenAIChatResponses
+		}
+		return util.OpenAIChatResponsesProviderKey(providerKey), responsesName, true
+	case strings.HasPrefix(lowerProvider, constant.OpenAIChatResponses+"-"):
+		responsesName = strings.TrimSpace(a.Label)
+		if responsesName == "" {
+			responsesName = strings.TrimSpace(provider[len(constant.OpenAIChatResponses)+1:])
+		}
+		if providerKey == "" {
+			providerKey = provider
+		}
+		return util.OpenAIChatResponsesProviderKey(providerKey), responsesName, true
+	}
+	return "", "", false
+}
+
 func isLiteLLMAuth(a *coreauth.Auth) bool {
 	if a == nil {
 		return false
@@ -821,6 +861,9 @@ func liteLLMInfoFromAuth(a *coreauth.Auth) (providerKey string, compatName strin
 
 func openAICompatInfoFromAuth(a *coreauth.Auth) (providerKey string, compatName string, ok bool) {
 	if a == nil || isLiteLLMAuth(a) {
+		return "", "", false
+	}
+	if _, _, isResponses := openAIChatResponsesInfoFromAuth(a); isResponses {
 		return "", "", false
 	}
 	if len(a.Attributes) > 0 {
