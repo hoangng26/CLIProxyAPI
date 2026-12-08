@@ -60,11 +60,22 @@ func resolveLiteLLMModelMapping(cfg *config.Config, auth *cliproxyauth.Auth, req
 	if auth.Attributes != nil {
 		compatName = strings.TrimSpace(auth.Attributes["compat_name"])
 	}
+	normalizedReq := strings.TrimSpace(thinking.ParseSuffix(requested).ModelName)
 	for i := range cfg.LiteLLM {
 		group := &cfg.LiteLLM[i]
+		if group.Disabled {
+			continue
+		}
 		if !strings.EqualFold(strings.TrimSpace(group.Name), compatName) &&
 			!strings.EqualFold(util.LiteLLMProviderKey(group.Name), auth.Provider) {
 			continue
+		}
+		candidate := normalizedReq
+		if prefix := strings.TrimSpace(group.Prefix); prefix != "" {
+			prefixWithSlash := prefix + "/"
+			if len(candidate) > len(prefixWithSlash) && strings.EqualFold(candidate[:len(prefixWithSlash)], prefixWithSlash) {
+				candidate = strings.TrimSpace(candidate[len(prefixWithSlash):])
+			}
 		}
 		for _, model := range group.Models {
 			name := strings.TrimSpace(model.Name)
@@ -72,7 +83,7 @@ func resolveLiteLLMModelMapping(cfg *config.Config, auth *cliproxyauth.Auth, req
 			if alias == "" {
 				alias = name
 			}
-			if strings.EqualFold(alias, requested) || strings.EqualFold(name, requested) {
+			if strings.EqualFold(alias, candidate) || strings.EqualFold(name, candidate) {
 				if model.ForceMapping {
 					return name, alias
 				}

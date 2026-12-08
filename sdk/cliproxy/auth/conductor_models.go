@@ -57,7 +57,7 @@ func isAPIKeyAuth(auth *Auth) bool {
 }
 
 func isConfiguredOpenAICompatAuth(auth *Auth) bool {
-	if !isConfiguredModelRoutingAuth(auth) {
+	if !isConfiguredModelRoutingAuth(auth) || isLiteLLMAuth(auth) {
 		return false
 	}
 	if strings.EqualFold(strings.TrimSpace(auth.Provider), "openai-compatibility") {
@@ -704,7 +704,11 @@ func configuredModelAliasEntries(cfg *internalconfig.Config, auth *Auth) []model
 			providerKey = strings.TrimSpace(auth.Attributes["provider_key"])
 			compatName = strings.TrimSpace(auth.Attributes["compat_name"])
 		}
-		if compatName != "" || strings.EqualFold(strings.TrimSpace(auth.Provider), "openai-compatibility") {
+		if isLiteLLMAuth(auth) {
+			if entry := resolveLiteLLMConfigForAuth(cfg, auth, providerKey, compatName); entry != nil {
+				models = asModelAliasEntries(entry.Models)
+			}
+		} else if compatName != "" || strings.EqualFold(strings.TrimSpace(auth.Provider), "openai-compatibility") {
 			if entry := resolveOpenAICompatConfigForAuth(cfg, auth, providerKey, compatName); entry != nil {
 				models = asModelAliasEntries(entry.Models)
 			}
@@ -869,7 +873,11 @@ func (m *Manager) rebuildAPIKeyModelAliasLocked(cfg *internalconfig.Config) {
 				providerKey = strings.TrimSpace(auth.Attributes["provider_key"])
 				compatName = strings.TrimSpace(auth.Attributes["compat_name"])
 			}
-			if compatName != "" || strings.EqualFold(strings.TrimSpace(auth.Provider), "openai-compatibility") {
+			if isLiteLLMAuth(auth) {
+				if entry := resolveLiteLLMConfigForAuth(cfg, auth, providerKey, compatName); entry != nil {
+					compileAPIKeyModelAliasForModels(byAlias, entry.Models)
+				}
+			} else if compatName != "" || strings.EqualFold(strings.TrimSpace(auth.Provider), "openai-compatibility") {
 				if entry := resolveOpenAICompatConfigForAuth(cfg, auth, providerKey, compatName); entry != nil {
 					compileAPIKeyModelAliasForModels(byAlias, entry.Models)
 				}

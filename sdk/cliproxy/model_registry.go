@@ -78,7 +78,9 @@ func newModelRegistrationFence(a *coreauth.Auth, cfg *config.Config) modelRegist
 		return modelRegistrationFence{globalExclusions: exclusions}
 	}
 	provider := strings.ToLower(strings.TrimSpace(a.Provider))
-	if _, _, compat := openAICompatInfoFromAuth(a); compat {
+	if _, _, isLiteLLM := liteLLMInfoFromAuth(a); isLiteLLM {
+		provider = "litellm"
+	} else if _, _, compat := openAICompatInfoFromAuth(a); compat {
 		provider = "openai-compatibility"
 	}
 	return modelRegistrationFence{

@@ -62,14 +62,35 @@ func (e *LiteLLMExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.
 		for scanner.Scan() {
 			line := scanner.Bytes()
 			helps.AppendAPIResponseChunk(ctx, e.cfg, line)
-			if opts.SourceFormat == sdktranslator.FormatClaude {
-				if detail, ok := helps.ParseClaudeStreamUsage(line); ok {
+			switch opts.SourceFormat {
+			case sdktranslator.FormatClaude:
+				if detail, okUsage := helps.ParseClaudeStreamUsage(line); okUsage {
 					reporter.Publish(ctx, detail)
 				}
-			} else if detail, ok := helps.ParseOpenAIStreamUsage(line); ok {
-				reporter.Publish(ctx, detail)
+			case sdktranslator.FormatOpenAIResponse:
+				if detail, okUsage := helps.ParseLiteLLMResponsesStreamUsage(line); okUsage {
+					reporter.Publish(ctx, detail)
+				}
+			default:
+				if detail, okUsage := helps.ParseOpenAIStreamUsage(line); okUsage {
+					reporter.Publish(ctx, detail)
+				}
 			}
-			chunkBytes := bytes.Clone(helps.RewriteLiteLLMStreamLine(line, forceAlias))
+
+			var chunkBytes []byte
+			if opts.SourceFormat == sdktranslator.FormatOpenAI {
+				payload, okData := helps.ExtractLiteLLMOpenAIDataPayload(line)
+				if !okData {
+					continue
+				}
+				chunkBytes = bytes.Clone(helps.RewriteResponseModelDoc(payload, forceAlias))
+			} else {
+				rewritten := helps.RewriteLiteLLMStreamLine(line, forceAlias)
+				chunkBytes = make([]byte, len(rewritten)+1)
+				copy(chunkBytes, rewritten)
+				chunkBytes[len(rewritten)] = '\n'
+			}
+
 			select {
 			case out <- cliproxyexecutor.StreamChunk{Payload: chunkBytes}:
 			case <-ctx.Done():

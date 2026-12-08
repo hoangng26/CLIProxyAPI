@@ -125,7 +125,11 @@ func TestLiteLLMExecutor_ExecuteAndStreamAllProtocols(t *testing.T) {
 		}
 		chunks = append(chunks, string(ch.Payload))
 	}
-	if !strings.Contains(strings.Join(chunks, "\n"), `"model":"litellm-gpt-4o"`) {
+	joined := strings.Join(chunks, "\n")
+	if strings.Contains(joined, "data: ") || strings.Contains(joined, "[DONE]") {
+		t.Fatalf("OpenAI stream chunks must be raw JSON without SSE data:/DONE framing, got %v", chunks)
+	}
+	if !strings.Contains(joined, `"model":"litellm-gpt-4o"`) {
 		t.Fatalf("expected force-mapping in stream chunks, got %v", chunks)
 	}
 
@@ -215,5 +219,67 @@ func TestLiteLLMExecutor_PayloadBarrierAndErrors(t *testing.T) {
 	}, cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatClaude})
 	if !errors.As(errCount, &sErr) || sErr.code != http.StatusNotImplemented {
 		t.Fatalf("expected 501 statusErr for CountTokens(Claude), got %v", errCount)
+	}
+}
+
+func TestLiteLLMExecutor_PrefixThinkingAndClaudeSSE(t *testing.T) {
+	var seenModel string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		seenModel = ojson.GetBytes(b, "model").String()
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("event: message_start\n"))
+		_, _ = w.Write([]byte("data: {\"type\":\"message_start\",\"message\":{\"id\":\"m1\",\"model\":\"anthropic/claude-sonnet-4\"}}\n\n"))
+		_, _ = w.Write([]byte("event: message_stop\n"))
+		_, _ = w.Write([]byte("data: {\"type\":\"message_stop\"}\n\n"))
+	}))
+	defer srv.Close()
+
+	cfg := &config.Config{
+		LiteLLM: []config.LiteLLMProvider{
+			{
+				Name:    "primary",
+				Prefix:  "lt",
+				BaseURL: srv.URL,
+				Models: []config.OpenAICompatibilityModel{
+					{Name: "anthropic/claude-sonnet-4", Alias: "claude-sonnet", ForceMapping: true},
+				},
+			},
+		},
+	}
+	e := NewLiteLLMExecutor("litellm-primary", cfg)
+	auth := &cliproxyauth.Auth{
+		Provider: "litellm-primary",
+		Prefix:   "lt",
+		Attributes: map[string]string{
+			"base_url":     srv.URL,
+			"compat_name":  "primary",
+			"config_index": "0",
+		},
+	}
+
+	res, err := e.ExecuteStream(context.Background(), auth, cliproxyexecutor.Request{
+		Model:   "lt/claude-sonnet(high)",
+		Payload: []byte(`{"model":"lt/claude-sonnet(high)","stream":true,"messages":[{"role":"user","content":"hi"}]}`),
+	}, cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatClaude})
+	if err != nil {
+		t.Fatalf("ExecuteStream(Claude) error = %v", err)
+	}
+	var raw strings.Builder
+	for ch := range res.Chunks {
+		if ch.Err != nil {
+			t.Fatalf("chunk err = %v", ch.Err)
+		}
+		raw.Write(ch.Payload)
+	}
+	if seenModel != "anthropic/claude-sonnet-4" {
+		t.Fatalf("upstream model = %q, want %q", seenModel, "anthropic/claude-sonnet-4")
+	}
+	streamText := raw.String()
+	if !strings.Contains(streamText, "event: message_start\ndata: ") || !strings.Contains(streamText, "\n\nevent: message_stop\n") {
+		t.Fatalf("Claude SSE framing missing newlines/separators:\n%q", streamText)
+	}
+	if !strings.Contains(streamText, `"model":"claude-sonnet"`) {
+		t.Fatalf("expected Claude message.model rewritten to claude-sonnet, got:\n%s", streamText)
 	}
 }

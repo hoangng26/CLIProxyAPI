@@ -54,6 +54,7 @@ func (s *ConfigSynthesizer) synthesizeLiteLLM(ctx *SynthesisContext) []*coreauth
 		buildAuth := func(id string, token string, key string, proxyURL string, weight *int, pool *config.ProxyConnectionPoolConfig) *coreauth.Auth {
 			attrs := map[string]string{
 				"source":       fmt.Sprintf("config:litellm:%s[%s]", providerName, token),
+				"auth_kind":    "apikey",
 				"base_url":     base,
 				"compat_name":  group.Name,
 				"provider_key": internalProviderKey,
@@ -68,6 +69,9 @@ func (s *ConfigSynthesizer) synthesizeLiteLLM(ctx *SynthesisContext) []*coreauth
 			}
 			if modelsHash != "" {
 				attrs["models_hash"] = modelsHash
+			}
+			if len(group.ExcludedModels) > 0 {
+				attrs["excluded_models"] = strings.Join(group.ExcludedModels, ",")
 			}
 			addConfigHeadersToAttrs(group.Headers, attrs)
 			metadata := map[string]any{}
@@ -89,6 +93,7 @@ func (s *ConfigSynthesizer) synthesizeLiteLLM(ctx *SynthesisContext) []*coreauth
 				UpdatedAt:           now,
 				ProxyConnectionPool: authProxyConnectionPool(pool),
 			}
+			ApplyAuthExcludedModelsMeta(a, group.ExcludedModels, "apikey")
 			if len(a.Metadata) == 0 {
 				a.Metadata = nil
 			}

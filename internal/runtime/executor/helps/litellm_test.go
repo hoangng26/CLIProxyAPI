@@ -55,4 +55,25 @@ func TestRewriteResponseModelDoc(t *testing.T) {
 	if got := ojson.GetBytes(unchanged, "model").String(); got != "openai/gpt-4o" {
 		t.Fatalf("model = %q, want %q", got, "openai/gpt-4o")
 	}
+
+	// Rewrites nested message.model and response.model for Claude / Responses SSE payloads.
+	claudeStart := []byte(`data: {"type":"message_start","message":{"id":"msg_1","model":"anthropic/claude-sonnet-4"}}`)
+	rewrittenClaude := RewriteLiteLLMStreamLine(claudeStart, "litellm-claude")
+	if !ojson.GetBytes(rewrittenClaude[len("data: "):], "message.model").Exists() || ojson.GetBytes(rewrittenClaude[len("data: "):], "message.model").String() != "litellm-claude" {
+		t.Fatalf("claude message.model not rewritten: %s", rewrittenClaude)
+	}
+
+	respCreated := []byte(`data: {"type":"response.created","response":{"id":"resp_1","model":"openai/gpt-4o"}}`)
+	rewrittenResp := RewriteLiteLLMStreamLine(respCreated, "litellm-gpt-4o")
+	if ojson.GetBytes(rewrittenResp[len("data: "):], "response.model").String() != "litellm-gpt-4o" {
+		t.Fatalf("responses response.model not rewritten: %s", rewrittenResp)
+	}
+}
+
+func TestParseLiteLLMResponsesStreamUsage(t *testing.T) {
+	line := []byte(`data: {"type":"response.completed","response":{"id":"resp_1","usage":{"input_tokens":12,"output_tokens":8,"total_tokens":20}}}`)
+	detail, ok := ParseLiteLLMResponsesStreamUsage(line)
+	if !ok || detail.InputTokens != 12 || detail.OutputTokens != 8 || detail.TotalTokens != 20 {
+		t.Fatalf("ParseLiteLLMResponsesStreamUsage() = (%+v, %v), want (12/8/20, true)", detail, ok)
+	}
 }
