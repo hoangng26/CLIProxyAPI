@@ -660,7 +660,26 @@ func (h *OpenAIResponsesAPIHandler) ResponsesWebsocket(c *gin.Context) {
 		type upstreamDisconnectSubscriber interface {
 			UpstreamDisconnectChan(sessionID string) <-chan error
 		}
-		for _, provider := range []string{"codex", "xai"} {
+		providers := []string{"codex", "xai"}
+		seenProviders := map[string]struct{}{
+			"codex": {},
+			"xai":   {},
+		}
+		for _, auth := range h.AuthManager.List() {
+			if auth == nil {
+				continue
+			}
+			providerKey := strings.ToLower(strings.TrimSpace(auth.Provider))
+			if !isUpstreamWebsocketPassthroughProvider(providerKey) {
+				continue
+			}
+			if _, exists := seenProviders[providerKey]; exists {
+				continue
+			}
+			seenProviders[providerKey] = struct{}{}
+			providers = append(providers, providerKey)
+		}
+		for _, provider := range providers {
 			exec, ok := h.AuthManager.Executor(provider)
 			if !ok || exec == nil {
 				continue
@@ -812,7 +831,7 @@ func (h *OpenAIResponsesAPIHandler) ResponsesWebsocket(c *gin.Context) {
 	upstreamModeForAuth := func(auth *coreauth.Auth) string {
 		if auth != nil && websocketUpstreamSupportsIncrementalInput(auth.Attributes, auth.Metadata) {
 			provider := strings.ToLower(strings.TrimSpace(auth.Provider))
-			if provider == "codex" || provider == "xai" {
+			if isUpstreamWebsocketPassthroughProvider(provider) {
 				return responsesWebsocketUpstreamModeWS
 			}
 		}
@@ -971,7 +990,7 @@ func (h *OpenAIResponsesAPIHandler) ResponsesWebsocket(c *gin.Context) {
 		if pinnedAuthID != "" {
 			if pinnedAuth, ok := sessionAuthByID(pinnedAuthID); ok && responsesWebsocketAuthSupportsIncrementalInput(pinnedAuth) {
 				provider := strings.ToLower(strings.TrimSpace(pinnedAuth.Provider))
-				useUpstreamWebsocketPassthrough = provider == "codex" || provider == "xai"
+				useUpstreamWebsocketPassthrough = isUpstreamWebsocketPassthroughProvider(provider)
 			}
 		}
 		nativeWebsocketPassthrough := !routeOverridesModelResolution && responsesWebsocketNativePassthroughAllowed(

@@ -14,10 +14,19 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
+type namedGroupRegistrationCache struct {
+	cfg         *config.Config
+	defaultName string
+	byName      map[string]*namedGroupRegistrationEntry
+	byIndex     map[int]*namedGroupRegistrationEntry
+}
+
+type openAIChatResponsesRegistrationCache = namedGroupRegistrationCache
+
 type openAICompatibilityRegistrationCache struct {
-	cfg     *config.Config
-	byName  map[string]*openAICompatibilityRegistrationEntry
-	byIndex map[int]*openAICompatibilityRegistrationEntry
+	cfg       *config.Config
+	compat    *namedGroupRegistrationCache
+	responses *openAIChatResponsesRegistrationCache
 }
 
 // pluginHostHasAuthProvider is overridable in tests to avoid loading real plugins.
@@ -30,9 +39,9 @@ var pluginHostHasAuthModelProvider = func(host *pluginhost.Host, provider string
 	return host != nil && host.HasAuthModelProvider(provider)
 }
 
-type openAICompatibilityRegistrationEntry struct {
+type namedGroupRegistrationEntry struct {
 	providerKey string
-	compatName  string
+	groupName   string
 	baseURL     string
 	models      []*ModelInfo
 }
@@ -44,32 +53,85 @@ func (s *Service) newOpenAICompatibilityRegistrationCache() *openAICompatibility
 	return newOpenAICompatibilityRegistrationCacheForConfig(s.currentConfig())
 }
 
+func (s *Service) newOpenAIChatResponsesRegistrationCache() *openAIChatResponsesRegistrationCache {
+	if s == nil {
+		return nil
+	}
+	return newOpenAIChatResponsesRegistrationCacheForConfig(s.currentConfig())
+}
+
 func newOpenAICompatibilityRegistrationCacheForConfig(cfg *config.Config) *openAICompatibilityRegistrationCache {
-	if cfg == nil || len(cfg.OpenAICompatibility) == 0 {
+	if cfg == nil {
+		return nil
+	}
+	compat := newNamedGroupRegistrationCacheForConfig(
+		cfg,
+		cfg.OpenAICompatibility,
+		"openai-compatibility",
+		util.OpenAICompatibleProviderKey,
+		func(g *config.OpenAICompatibility) (bool, string, string, []*ModelInfo) {
+			return g.Disabled, g.Name, g.BaseURL, buildOpenAICompatibilityConfigModels(g)
+		},
+	)
+	responses := newOpenAIChatResponsesRegistrationCacheForConfig(cfg)
+	if compat == nil && responses == nil {
+		return nil
+	}
+	return &openAICompatibilityRegistrationCache{
+		cfg:       cfg,
+		compat:    compat,
+		responses: responses,
+	}
+}
+
+func newOpenAIChatResponsesRegistrationCacheForConfig(cfg *config.Config) *openAIChatResponsesRegistrationCache {
+	if cfg == nil {
+		return nil
+	}
+	return newNamedGroupRegistrationCacheForConfig(
+		cfg,
+		cfg.OpenAIChatResponses,
+		constant.OpenAIChatResponses,
+		util.OpenAIChatResponsesProviderKey,
+		func(g *config.OpenAIChatResponses) (bool, string, string, []*ModelInfo) {
+			return g.Disabled, g.Name, g.BaseURL, buildOpenAIChatResponsesConfigModels(g)
+		},
+	)
+}
+
+func newNamedGroupRegistrationCacheForConfig[T any](
+	cfg *config.Config,
+	groups []T,
+	defaultName string,
+	providerKeyFn func(string) string,
+	extract func(*T) (disabled bool, name, baseURL string, models []*ModelInfo),
+) *namedGroupRegistrationCache {
+	if cfg == nil || len(groups) == 0 {
 		return nil
 	}
 
-	cache := &openAICompatibilityRegistrationCache{
-		cfg:     cfg,
-		byName:  make(map[string]*openAICompatibilityRegistrationEntry, len(cfg.OpenAICompatibility)),
-		byIndex: make(map[int]*openAICompatibilityRegistrationEntry, len(cfg.OpenAICompatibility)),
+	cache := &namedGroupRegistrationCache{
+		cfg:         cfg,
+		defaultName: defaultName,
+		byName:      make(map[string]*namedGroupRegistrationEntry, len(groups)),
+		byIndex:     make(map[int]*namedGroupRegistrationEntry, len(groups)),
 	}
-	for i := range cfg.OpenAICompatibility {
-		compat := &cfg.OpenAICompatibility[i]
-		if compat.Disabled {
+	for i := range groups {
+		disabled, rawName, rawBaseURL, models := extract(&groups[i])
+		if disabled {
 			continue
 		}
-		compatName := strings.TrimSpace(compat.Name)
-		key := strings.ToLower(compatName)
-		providerName := strings.ToLower(compatName)
+		groupName := strings.TrimSpace(rawName)
+		key := strings.ToLower(groupName)
+		providerName := key
 		if providerName == "" {
-			providerName = "openai-compatibility"
+			providerName = defaultName
 		}
-		entry := &openAICompatibilityRegistrationEntry{
-			providerKey: util.OpenAICompatibleProviderKey(providerName),
-			compatName:  compatName,
-			baseURL:     strings.TrimSpace(compat.BaseURL),
-			models:      buildOpenAICompatibilityConfigModels(compat),
+		entry := &namedGroupRegistrationEntry{
+			providerKey: providerKeyFn(providerName),
+			groupName:   groupName,
+			baseURL:     strings.TrimSpace(rawBaseURL),
+			models:      models,
 		}
 		cache.byIndex[i] = entry
 		if _, exists := cache.byName[key]; !exists {
@@ -82,18 +144,25 @@ func newOpenAICompatibilityRegistrationCacheForConfig(cfg *config.Config) *openA
 	return cache
 }
 
-func (c *openAICompatibilityRegistrationCache) lookup(auth *coreauth.Auth, compatName string) (*openAICompatibilityRegistrationEntry, bool) {
+func (c *openAICompatibilityRegistrationCache) lookup(auth *coreauth.Auth, compatName string) (*namedGroupRegistrationEntry, bool) {
+	if c == nil {
+		return nil, false
+	}
+	return c.compat.lookup(auth, compatName)
+}
+
+func (c *namedGroupRegistrationCache) lookup(auth *coreauth.Auth, groupName string) (*namedGroupRegistrationEntry, bool) {
 	if c == nil {
 		return nil, false
 	}
 	if auth != nil && auth.AuthSourceKind() == coreauth.AuthSourceConfig && auth.Attributes != nil {
 		if index, errIndex := strconv.Atoi(strings.TrimSpace(auth.Attributes[coreauth.AttributeConfigIndex])); errIndex == nil {
-			if entry, ok := c.byIndex[index]; ok && openAICompatMatchesAuth(entry.compatName, entry.baseURL, compatName, auth) {
+			if entry, ok := c.byIndex[index]; ok && openAINamedGroupMatchesAuth(entry.groupName, entry.baseURL, groupName, c.defaultName, auth) {
 				return entry, true
 			}
 		}
 	}
-	entry, ok := c.byName[strings.ToLower(strings.TrimSpace(compatName))]
+	entry, ok := c.byName[strings.ToLower(strings.TrimSpace(groupName))]
 	if !ok || entry == nil {
 		return nil, false
 	}
@@ -313,6 +382,7 @@ func baselineExecutorAuths() []*coreauth.Auth {
 		"meta",
 		"commandcode",
 		"openai-compatibility",
+		constant.OpenAIChatResponses,
 	}
 	auths := make([]*coreauth.Auth, 0, len(providers))
 	for _, provider := range providers {
@@ -320,8 +390,11 @@ func baselineExecutorAuths() []*coreauth.Auth {
 			ID:       provider,
 			Provider: provider,
 		}
-		if provider == "openai-compatibility" {
+		switch provider {
+		case "openai-compatibility":
 			auth.Attributes = map[string]string{"compat_name": "openai-compatibility"}
+		case constant.OpenAIChatResponses:
+			auth.Attributes = map[string]string{"responses_name": constant.OpenAIChatResponses}
 		}
 		auths = append(auths, auth)
 	}
@@ -376,6 +449,16 @@ func (s *Service) registerExecutorForAuth(a *coreauth.Auth, forceReplace bool) {
 	}
 	if liteLLMProviderKey, _, isLiteLLM := liteLLMInfoFromAuth(a); isLiteLLM {
 		s.registerLiteLLMProviderExecutor(liteLLMProviderKey, cfg, forceReplace)
+		return
+	}
+	if responsesProviderKey, _, isResponses := openAIChatResponsesInfoFromAuth(a); isResponses {
+		if responsesProviderKey == "" {
+			responsesProviderKey = strings.ToLower(strings.TrimSpace(a.Provider))
+		}
+		if responsesProviderKey == "" {
+			responsesProviderKey = constant.OpenAIChatResponses
+		}
+		s.registerOpenAIChatResponsesProviderExecutor(responsesProviderKey, cfg, forceReplace)
 		return
 	}
 	if compatProviderKey, _, isCompat := openAICompatInfoFromAuth(a); isCompat {
@@ -467,6 +550,29 @@ func (s *Service) registerLiteLLMProviderExecutor(providerKey string, cfg *confi
 		}
 	}
 	s.registerExecutor(executor.NewLiteLLMExecutor(providerKey, cfg))
+}
+
+func (s *Service) registerOpenAIChatResponsesProviderExecutor(providerKey string, cfg *config.Config, forceReplace bool) {
+	if s == nil || s.coreManager == nil {
+		return
+	}
+	providerKey = strings.ToLower(strings.TrimSpace(providerKey))
+	if providerKey == "" {
+		providerKey = constant.OpenAIChatResponses
+	}
+	nextExecutor := executor.NewOpenAIChatResponsesAutoExecutor(providerKey, cfg)
+	if !forceReplace {
+		if existingExecutor, hasExecutor := s.coreManager.Executor(providerKey); hasExecutor {
+			decisionExisting := existingExecutor
+			if owned, ownedOK := s.ownedExecutor(providerKey); ownedOK && owned != nil {
+				decisionExisting = owned
+			}
+			if existingAuto, ok := decisionExisting.(*executor.OpenAIChatResponsesAutoExecutor); ok && existingAuto.UsesConfig(cfg) {
+				return
+			}
+		}
+	}
+	s.registerExecutor(nextExecutor)
 }
 
 // registerOpenAICompatProviderExecutor binds a native OpenAI-compat executor, optionally

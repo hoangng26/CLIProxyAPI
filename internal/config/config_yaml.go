@@ -990,7 +990,7 @@ func shouldPruneNestedMappingKeys(path []string) bool {
 	switch parent {
 	case "claude-api-key":
 		return last == "cloak" || last == "headers"
-	case "codex-api-key", "gemini-api-key", "interactions-api-key", "xai-api-key", "meta-api-key", "commandcode-api-key", "vertex-api-key", "openai-compatibility", "litellm":
+	case "codex-api-key", "gemini-api-key", "interactions-api-key", "xai-api-key", "meta-api-key", "commandcode-api-key", "vertex-api-key", "openai-compatibility", "litellm", "openai-chat-responses":
 		return last == "headers"
 	default:
 		return false

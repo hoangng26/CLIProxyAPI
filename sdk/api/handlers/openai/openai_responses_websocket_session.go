@@ -97,6 +97,14 @@ func (h *OpenAIResponsesAPIHandler) responsesWebsocketUsesCodexWebsocketPassthro
 	return h.responsesWebsocketUsesUpstreamWebsocketPassthrough(modelName)
 }
 
+func isUpstreamWebsocketPassthroughProvider(provider string) bool {
+	provider = strings.ToLower(strings.TrimSpace(provider))
+	return provider == "codex" ||
+		provider == "xai" ||
+		provider == "openai-chat-responses" ||
+		strings.HasPrefix(provider, "openai-chat-responses-")
+}
+
 func (h *OpenAIResponsesAPIHandler) responsesWebsocketUsesUpstreamWebsocketPassthrough(modelName string) bool {
 	modelName = strings.TrimSpace(modelName)
 	if h == nil || h.AuthManager == nil || modelName == "" {
@@ -112,7 +120,7 @@ func (h *OpenAIResponsesAPIHandler) responsesWebsocketUsesUpstreamWebsocketPasst
 			return false
 		}
 		authProvider := strings.ToLower(strings.TrimSpace(auth.Provider))
-		if authProvider != "codex" && authProvider != "xai" {
+		if !isUpstreamWebsocketPassthroughProvider(authProvider) {
 			return false
 		}
 		if provider == "" {

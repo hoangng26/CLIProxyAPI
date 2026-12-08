@@ -1157,6 +1157,29 @@ upstream:
 #           alias: "claude-opus-4.66"
 #         - name: "kimi-k2.5"
 #           alias: "claude-opus-4.66"
+#
+#   # OpenAI Chat-to-Responses providers (translates /v1/chat/completions to upstream /v1/responses)
+#
+#   openai-chat-responses:
+#     - name: "openai-responses" # Unique provider name (case-insensitive)
+#       disabled: false # optional: set to true to disable this provider without removing it
+#       prefix: "ocr" # optional: require calls like "ocr/gpt-5" to target this provider's credentials
+#       base-url: "https://api.openai.com/v1" # HTTP(S) base URL of the upstream Responses API endpoint
+#       websockets: false # optional: group default enabling Responses API websocket transport
+#       support-prompt-cache-key: false # optional: derive prompt_cache_key for requests
+#       disable-cooling: false # optional provider override: true disables cooling, false enables it; omit to inherit global
+#       request-retry: 3 # optional per-provider override; 0 disables additional rounds; omit or set < 0 to inherit global
+#       headers:
+#         X-Custom-Header: "custom-value"
+#       keys:
+#         - api-key: "sk-...b780"
+#           weight: 5 # optional: weighted-round-robin share; omitted defaults to 1; maximum 1,000,000
+#           proxy-url: "socks5://proxy.example.com:1080" # optional: per-key proxy override
+#           websockets: true # optional: per-key override of group websockets (omit or null to inherit)
+#         - api-key: "sk-...b781" # inherits group websockets and uses global proxy
+#       models:
+#         - name: "gpt-5"
+#           alias: "gpt-5-responses"
 
 # END API KEY EXAMPLES
 

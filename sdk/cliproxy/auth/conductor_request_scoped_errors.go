@@ -13,6 +13,7 @@ import (
 	"github.com/MoeForge/moego/ojson"
 	"github.com/MoeForge/moego/regexp"
 	internalconfig "github.com/router-for-me/CLIProxyAPI/v8/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/constant"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 )
 
@@ -507,9 +508,24 @@ func extractRequestScopedErrorRules(auth *Auth, cfg *internalconfig.Config) []in
 
 	providerKey := ""
 	compatName := ""
+	responsesName := ""
 	if auth.Attributes != nil {
 		providerKey = auth.Attributes["provider_key"]
 		compatName = auth.Attributes["compat_name"]
+		responsesName = auth.Attributes["responses_name"]
+	}
+	if responsesName == "" {
+		if strings.HasPrefix(provider, constant.OpenAIChatResponses+"-") {
+			responsesName = strings.TrimPrefix(provider, constant.OpenAIChatResponses+"-")
+		} else if strings.HasPrefix(provider, constant.OpenAIChatResponses+":") {
+			responsesName = strings.TrimPrefix(provider, constant.OpenAIChatResponses+":")
+		}
+	}
+	if responsesName != "" || provider == constant.OpenAIChatResponses || strings.HasPrefix(provider, constant.OpenAIChatResponses+"-") || strings.HasPrefix(provider, constant.OpenAIChatResponses+":") {
+		if entry := resolveOpenAIChatResponsesConfigForAuth(cfg, auth, providerKey, responsesName); entry != nil {
+			return entry.RequestScopedErrors
+		}
+		return nil
 	}
 	if compatName == "" {
 		if strings.HasPrefix(provider, "openai-compatible-") {

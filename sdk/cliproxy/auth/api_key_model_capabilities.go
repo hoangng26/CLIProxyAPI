@@ -6,6 +6,7 @@ import (
 
 	"github.com/MoeForge/moego/json"
 	internalconfig "github.com/router-for-me/CLIProxyAPI/v8/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/constant"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/modelconfig"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/thinking"
@@ -36,10 +37,16 @@ func isConfiguredModelRoutingAuth(auth *Auth) bool {
 	if auth != nil && auth.AuthKind() == AuthKindAPIKey {
 		return true
 	}
-	if auth == nil || auth.AuthSourceKind() != AuthSourceConfig || auth.Attributes == nil {
+	if auth == nil || auth.AuthSourceKind() != AuthSourceConfig {
 		return false
 	}
-	return strings.TrimSpace(auth.Attributes["compat_name"]) != ""
+	if auth.Attributes != nil {
+		if strings.TrimSpace(auth.Attributes["responses_name"]) != "" || strings.TrimSpace(auth.Attributes["compat_name"]) != "" {
+			return true
+		}
+	}
+	provider := strings.ToLower(strings.TrimSpace(auth.Provider))
+	return provider == constant.OpenAIChatResponses || strings.HasPrefix(provider, constant.OpenAIChatResponses+"-")
 }
 
 func (m *Manager) loadAPIKeyModelRouting() *apiKeyModelRoutingSnapshot {
@@ -421,9 +428,22 @@ func compileAPIKeyModelCapabilitiesForAuth(cfg *internalconfig.Config, auth *Aut
 			compileConfiguredModelCapabilities(out, entry.Models, "commandcode")
 		}
 	default:
-		providerKey, compatName := "", ""
+		providerKey := ""
 		if auth.Attributes != nil {
 			providerKey = strings.TrimSpace(auth.Attributes["provider_key"])
+		}
+		if isConfiguredOpenAIChatResponsesAuth(auth) {
+			responsesName := ""
+			if auth.Attributes != nil {
+				responsesName = strings.TrimSpace(auth.Attributes["responses_name"])
+			}
+			if entry := resolveOpenAIChatResponsesConfigForAuth(cfg, auth, providerKey, responsesName); entry != nil {
+				compileNamedGroupModelCapabilities(out, entry.Models, constant.OpenAIChatResponses, false)
+			}
+			break
+		}
+		compatName := ""
+		if auth.Attributes != nil {
 			compatName = strings.TrimSpace(auth.Attributes["compat_name"])
 		}
 		if isLiteLLMAuth(auth) {
@@ -431,7 +451,7 @@ func compileAPIKeyModelCapabilitiesForAuth(cfg *internalconfig.Config, auth *Aut
 				compileConfiguredModelCapabilities(out, entry.Models, "litellm")
 			}
 		} else if entry := resolveOpenAICompatConfigForAuth(cfg, auth, providerKey, compatName); entry != nil {
-			compileOpenAICompatibleModelCapabilities(out, entry.Models)
+			compileNamedGroupModelCapabilities(out, entry.Models, "openai-compatibility", true)
 		}
 	}
 	if len(out) == 0 {
@@ -454,13 +474,13 @@ func compileConfiguredModelCapabilities[T interface {
 	}
 }
 
-func compileOpenAICompatibleModelCapabilities(out map[string][]apiKeyModelCapabilityRoute, models []internalconfig.OpenAICompatibilityModel) {
+func compileNamedGroupModelCapabilities(out map[string][]apiKeyModelCapabilityRoute, models []internalconfig.OpenAICompatibilityModel, modelType string, allowImage bool) {
 	for i := range models {
 		support := models[i].Thinking
-		if support == nil && !models[i].Image {
+		if support == nil && !(allowImage && models[i].Image) {
 			support = &registry.ThinkingSupport{Levels: []string{"low", "medium", "high"}}
 		}
-		addConfiguredModelCapability(out, models[i].Name, models[i].Alias, "openai-compatibility", support, models[i].IsCompat)
+		addConfiguredModelCapability(out, models[i].Name, models[i].Alias, modelType, support, models[i].IsCompat)
 	}
 }
 

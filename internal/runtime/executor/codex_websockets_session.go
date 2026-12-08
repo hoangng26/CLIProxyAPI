@@ -770,31 +770,10 @@ func executionSessionIDFromOptions(opts cliproxyexecutor.Options) string {
 }
 
 func (e *CodexWebsocketsExecutor) getOrCreateSession(sessionID string) *codexWebsocketSession {
-	sessionID = strings.TrimSpace(sessionID)
-	if sessionID == "" {
-		return nil
-	}
 	if e == nil {
 		return nil
 	}
-	store := e.store
-	if store == nil {
-		store = globalCodexWebsocketSessionStore
-	}
-	store.mu.Lock()
-	defer store.mu.Unlock()
-	if store.sessions == nil {
-		store.sessions = make(map[string]*codexWebsocketSession)
-	}
-	if sess, ok := store.sessions[sessionID]; ok && sess != nil {
-		return sess
-	}
-	sess := &codexWebsocketSession{
-		sessionID:            sessionID,
-		upstreamDisconnectCh: make(chan error, 1),
-	}
-	store.sessions[sessionID] = sess
-	return sess
+	return getOrCreateWebsocketSession(e.store, globalCodexWebsocketSessionStore, sessionID)
 }
 
 func (e *CodexWebsocketsExecutor) UpstreamDisconnectChan(sessionID string) <-chan error {
@@ -1221,6 +1200,292 @@ func (e *CodexWebsocketsExecutor) closeExecutionSession(sess *codexWebsocketSess
 }
 
 func closeCodexWebsocketSession(sess *codexWebsocketSession, reason string) {
+	closeWebsocketSession(sess, reason, "codex")
+}
+
+func sessionObjectKind(sess *codexWebsocketSession) string {
+	if sess == nil {
+		return "none"
+	}
+	if strings.TrimSpace(sess.sessionID) != "" {
+		return "persistent"
+	}
+	return "ephemeral"
+}
+
+func logCodexWebsocketConnected(sessionID string, authID string, wsURL string) {
+	logCodexWebsocketConnectedWithReused(nil, sessionID, authID, wsURL, false)
+}
+
+func logCodexWebsocketConnectedWithReused(sess *codexWebsocketSession, sessionID string, authID string, wsURL string, reused bool) {
+	logWebsocketConnectedWithReused("codex", sess, sessionID, authID, wsURL, reused)
+}
+
+func logCodexWebsocketDisconnected(sessionID string, authID string, wsURL string, reason string, err error) {
+	logCodexWebsocketDisconnectedWithLastEvent(nil, sessionID, authID, wsURL, reason, "", err)
+}
+
+func isTerminalEvent(eventType string) bool {
+	switch eventType {
+	case "response.completed", "response.done", "response.incomplete", "response.failed", "error":
+		return true
+	default:
+		return false
+	}
+}
+
+func logCodexWebsocketDisconnectedWithLastEvent(sess *codexWebsocketSession, sessionID string, authID string, wsURL string, reason string, lastEvent string, err error) {
+	logWebsocketDisconnectedWithLastEvent("codex", sess, sessionID, authID, wsURL, reason, lastEvent, err)
+}
+
+// CloseCodexWebsocketSessionsForAuthID closes all active Codex upstream websocket sessions
+// associated with the supplied auth ID.
+func CloseCodexWebsocketSessionsForAuthID(authID string, reason string) {
+	closeCodexWebsocketSessionsInStoreForAuthID(globalCodexWebsocketSessionStore, authID, reason)
+}
+
+func closeCodexWebsocketSessionsInStoreForAuthID(store *codexWebsocketSessionStore, authID string, reason string) {
+	closeWebsocketSessionsInStoreForAuthID(store, authID, reason, "codex", nil)
+}
+
+func getOrCreateWebsocketSession(store *codexWebsocketSessionStore, fallback *codexWebsocketSessionStore, sessionID string) *codexWebsocketSession {
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return nil
+	}
+	if store == nil {
+		store = fallback
+	}
+	if store == nil {
+		return nil
+	}
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	if store.sessions == nil {
+		store.sessions = make(map[string]*codexWebsocketSession)
+	}
+	if sess, ok := store.sessions[sessionID]; ok && sess != nil {
+		return sess
+	}
+	sess := &codexWebsocketSession{
+		sessionID:            sessionID,
+		upstreamDisconnectCh: make(chan error, 1),
+	}
+	store.sessions[sessionID] = sess
+	return sess
+}
+
+func ensureProviderWebsocketSessionConn(
+	ctx context.Context,
+	cfg *config.Config,
+	auth *cliproxyauth.Auth,
+	sess *codexWebsocketSession,
+	authID string,
+	wsURL string,
+	headers http.Header,
+	logPrefix string,
+	dialFn func(context.Context, *cliproxyauth.Auth, string, http.Header) (*websocket.Conn, *websocketConnectionCloser, *http.Response, error),
+	readLoop func(*codexWebsocketSession, *websocket.Conn),
+) (*websocket.Conn, *websocketConnectionCloser, *http.Response, error) {
+	if sess == nil {
+		conn, closer, resp, err := dialFn(ctx, auth, wsURL, headers)
+		if conn != nil {
+			configureRawCodexWebsocketConn(conn, authID, wsURL)
+		}
+		return conn, closer, resp, err
+	}
+
+	proxyURL := executionProxyURL(ctx, sess.effectiveConfig(authID, cfg), auth)
+	if staleConn, staleCloser, staleAuthID, staleWSURL, staleLifecycle := detachMismatchedWebsocketSessionConn(sess, authID, wsURL, proxyURL); staleConn != nil {
+		staleLastEvent := sess.getLastEventType(staleConn)
+		logWebsocketDisconnectedWithLastEvent(logPrefix, sess, sess.sessionID, staleAuthID, staleWSURL, "target_changed", staleLastEvent, nil)
+		if staleCloser != nil {
+			if errClose := staleCloser.Close(); errClose != nil {
+				log.Errorf("%s websockets executor: close stale websocket error: %v", logPrefix, errClose)
+			}
+		}
+		if staleLifecycle != nil {
+			staleLifecycle.End("target_changed")
+		}
+	}
+
+	sess.connMu.Lock()
+	conn := sess.conn
+	closer := sess.connCloser
+	readerConn := sess.readerConn
+	sess.connMu.Unlock()
+	if conn != nil {
+		if readerConn != conn {
+			sess.connMu.Lock()
+			sess.readerConn = conn
+			sess.connMu.Unlock()
+			sess.configureConn(conn)
+			if readLoop != nil {
+				go readLoop(sess, conn)
+			}
+		}
+		logWebsocketConnectedWithReused(logPrefix, sess, sess.sessionID, authID, wsURL, true)
+		return conn, closer, nil, nil
+	}
+	if errLoss := cliproxyexecutor.WebsocketInputLossError(ctx); errLoss != nil {
+		return nil, nil, nil, errLoss
+	}
+
+	dialProxyURL := executionProxyURL(ctx, cfg, auth)
+	conn, closer, resp, errDial := dialFn(ctx, auth, wsURL, headers)
+	if errDial != nil {
+		return nil, closer, resp, errDial
+	}
+
+	sess.connMu.Lock()
+	if sess.conn != nil && websocketSessionTargetMatches(sess, authID, wsURL, dialProxyURL) {
+		previous := sess.conn
+		previousCloser := sess.connCloser
+		sess.connMu.Unlock()
+		if errClose := closer.Close(); errClose != nil {
+			log.Errorf("%s websockets executor: close websocket error: %v", logPrefix, errClose)
+		}
+		logWebsocketConnectedWithReused(logPrefix, sess, sess.sessionID, authID, wsURL, true)
+		return previous, previousCloser, nil, nil
+	}
+	sess.conn = conn
+	sess.connCloser = closer
+	sess.connCfg = cfg
+	sess.hasConnCfg = true
+	sess.wsURL = wsURL
+	sess.authID = authID
+	sess.proxyURL = dialProxyURL
+	sess.readerConn = conn
+	sess.connMu.Unlock()
+
+	sess.configureConn(conn)
+	if readLoop != nil {
+		go readLoop(sess, conn)
+	}
+	logWebsocketConnectedWithReused(logPrefix, sess, sess.sessionID, authID, wsURL, false)
+	return conn, closer, resp, nil
+}
+
+func runProviderWebsocketReadLoop(
+	sess *codexWebsocketSession,
+	conn *websocket.Conn,
+	logPrefix string,
+	invalidateFn func(*codexWebsocketSession, *websocket.Conn, string, error),
+) {
+	if sess == nil || conn == nil {
+		return
+	}
+	for {
+		extendCodexWebsocketReadDeadline(conn)
+		msgType, payload, errRead := conn.ReadMessage()
+		if errRead != nil {
+			sess.markTerminalError(conn, errRead)
+			invalidate := func() {
+				if invalidateFn != nil {
+					invalidateFn(sess, conn, "upstream_disconnected", errRead)
+				}
+			}
+			invalidated := false
+			ch, done := sess.activeForConn(conn)
+			if ch != nil {
+				invalidated = sendTerminalWebsocketRead(ch, done, codexWebsocketRead{conn: conn, err: errRead}, invalidate)
+				if sess.clearActive(conn, ch) {
+					close(ch)
+				}
+			}
+			if !invalidated {
+				invalidate()
+			}
+			return
+		}
+
+		if msgType != websocket.TextMessage {
+			if msgType == websocket.BinaryMessage {
+				errBinary := fmt.Errorf("%s websockets executor: unexpected binary message", logPrefix)
+				sess.markTerminalError(conn, errBinary)
+				invalidate := func() {
+					if invalidateFn != nil {
+						invalidateFn(sess, conn, "unexpected_binary", errBinary)
+					}
+				}
+				invalidated := false
+				ch, done := sess.activeForConn(conn)
+				if ch != nil {
+					invalidated = sendTerminalWebsocketRead(ch, done, codexWebsocketRead{conn: conn, err: errBinary}, invalidate)
+					if sess.clearActive(conn, ch) {
+						close(ch)
+					}
+				}
+				if !invalidated {
+					invalidate()
+				}
+				return
+			}
+			continue
+		}
+
+		payload = bytes.TrimSpace(payload)
+		if len(payload) > 0 {
+			eventType := strings.Clone(ojson.GetBytesNoCopy(payload, "type").String())
+			if eventType != "" {
+				sess.setLastEventType(conn, eventType)
+			}
+		}
+
+		ch, done := sess.activeForConn(conn)
+		if ch == nil {
+			continue
+		}
+		select {
+		case ch <- codexWebsocketRead{conn: conn, msgType: msgType, payload: payload}:
+		case <-done:
+		}
+	}
+}
+
+func invalidateWebsocketSessionConnWithNotify(sess *codexWebsocketSession, conn *websocket.Conn, reason string, err error, notify bool, logPrefix string) {
+	if sess == nil || conn == nil {
+		return
+	}
+
+	sess.connMu.Lock()
+	current := sess.conn
+	authID := sess.authID
+	wsURL := sess.wsURL
+	sessionID := sess.sessionID
+	if current == nil || current != conn {
+		sess.connMu.Unlock()
+		return
+	}
+	lifecycle := sess.lifecycle
+	closer := sess.connCloser
+	sess.lifecycle = nil
+	sess.lifecycleModel = ""
+	sess.conn = nil
+	sess.connCloser = nil
+	sess.connCfg = nil
+	sess.hasConnCfg = false
+	if sess.readerConn == conn {
+		sess.readerConn = nil
+	}
+	sess.connMu.Unlock()
+
+	lastEvent := sess.getLastEventType(conn)
+	logWebsocketDisconnectedWithLastEvent(logPrefix, sess, sessionID, authID, wsURL, reason, lastEvent, err)
+	if notify {
+		sess.notifyUpstreamDisconnect(err)
+	}
+	if closer != nil {
+		if errClose := closer.Close(); errClose != nil {
+			log.Errorf("%s websockets executor: close websocket error: %v", logPrefix, errClose)
+		}
+	}
+	if lifecycle != nil {
+		lifecycle.End(reason)
+	}
+}
+
+func closeWebsocketSession(sess *codexWebsocketSession, reason string, logPrefix string) {
 	if sess == nil {
 		return
 	}
@@ -1250,10 +1515,10 @@ func closeCodexWebsocketSession(sess *codexWebsocketSession, reason string) {
 
 	lastEvent := sess.getLastEventType(conn)
 	if conn != nil {
-		logCodexWebsocketDisconnectedWithLastEvent(sess, sessionID, authID, wsURL, reason, lastEvent, nil)
+		logWebsocketDisconnectedWithLastEvent(logPrefix, sess, sessionID, authID, wsURL, reason, lastEvent, nil)
 		if closer != nil {
 			if errClose := closer.Close(); errClose != nil {
-				log.Errorf("codex websockets executor: close websocket error: %v", errClose)
+				log.Errorf("%s websockets executor: close websocket error: %v", logPrefix, errClose)
 			}
 		}
 	}
@@ -1262,69 +1527,28 @@ func closeCodexWebsocketSession(sess *codexWebsocketSession, reason string) {
 	}
 }
 
-func sessionObjectKind(sess *codexWebsocketSession) string {
-	if sess == nil {
-		return "none"
-	}
-	if strings.TrimSpace(sess.sessionID) != "" {
-		return "persistent"
-	}
-	return "ephemeral"
-}
-
-func logCodexWebsocketConnected(sessionID string, authID string, wsURL string) {
-	logCodexWebsocketConnectedWithReused(nil, sessionID, authID, wsURL, false)
-}
-
-func logCodexWebsocketConnectedWithReused(sess *codexWebsocketSession, sessionID string, authID string, wsURL string, reused bool) {
-	sessionStr := strings.TrimSpace(sessionID)
-	sessionKind := sessionObjectKind(sess)
-	if reused {
-		log.Infof("codex websockets: upstream connected session=%s auth=%s url=%s session_object=%s reused=true", sessionStr, strings.TrimSpace(authID), strings.TrimSpace(wsURL), sessionKind)
+func closeAllWebsocketSessionsInStore(store *codexWebsocketSessionStore, reason string, logPrefix string, onClear func()) {
+	if store == nil {
 		return
 	}
-	log.Infof("codex websockets: upstream connected session=%s auth=%s url=%s session_object=%s reused=false", sessionStr, strings.TrimSpace(authID), strings.TrimSpace(wsURL), sessionKind)
-}
-
-func logCodexWebsocketDisconnected(sessionID string, authID string, wsURL string, reason string, err error) {
-	logCodexWebsocketDisconnectedWithLastEvent(nil, sessionID, authID, wsURL, reason, "", err)
-}
-
-func isTerminalEvent(eventType string) bool {
-	switch eventType {
-	case "response.completed", "response.done", "response.incomplete", "response.failed", "error":
-		return true
-	default:
-		return false
-	}
-}
-
-func logCodexWebsocketDisconnectedWithLastEvent(sess *codexWebsocketSession, sessionID string, authID string, wsURL string, reason string, lastEvent string, err error) {
-	sessionStr := strings.TrimSpace(sessionID)
-	sessionKind := sessionObjectKind(sess)
-	terminalStatus := isTerminalEvent(lastEvent)
-	if err != nil {
-		if lastEvent != "" {
-			log.Infof("codex websockets: upstream disconnected session=%s auth=%s url=%s session_object=%s reason=%s last_event=%s is_terminal=%t err=%v", sessionStr, strings.TrimSpace(authID), strings.TrimSpace(wsURL), sessionKind, strings.TrimSpace(reason), lastEvent, terminalStatus, err)
-			return
+	store.mu.Lock()
+	sessions := make([]*codexWebsocketSession, 0, len(store.sessions))
+	for sessionID, sess := range store.sessions {
+		delete(store.sessions, sessionID)
+		if sess != nil {
+			sessions = append(sessions, sess)
 		}
-		log.Infof("codex websockets: upstream disconnected session=%s auth=%s url=%s session_object=%s reason=%s is_terminal=false err=%v", sessionStr, strings.TrimSpace(authID), strings.TrimSpace(wsURL), sessionKind, strings.TrimSpace(reason), err)
-		return
 	}
-	if lastEvent != "" {
-		log.Infof("codex websockets: upstream disconnected session=%s auth=%s url=%s session_object=%s reason=%s last_event=%s is_terminal=%t", sessionStr, strings.TrimSpace(authID), strings.TrimSpace(wsURL), sessionKind, strings.TrimSpace(reason), lastEvent, terminalStatus)
-		return
+	if onClear != nil {
+		onClear()
 	}
-	log.Infof("codex websockets: upstream disconnected session=%s auth=%s url=%s session_object=%s reason=%s is_terminal=false", sessionStr, strings.TrimSpace(authID), strings.TrimSpace(wsURL), sessionKind, strings.TrimSpace(reason))
+	store.mu.Unlock()
+	for i := range sessions {
+		closeWebsocketSession(sessions[i], reason, logPrefix)
+	}
 }
 
-// CloseCodexWebsocketSessionsForAuthID closes all active Codex upstream websocket sessions
-// associated with the supplied auth ID.
-func CloseCodexWebsocketSessionsForAuthID(authID string, reason string) {
-	closeCodexWebsocketSessionsInStoreForAuthID(globalCodexWebsocketSessionStore, authID, reason)
-}
-
-func closeCodexWebsocketSessionsInStoreForAuthID(store *codexWebsocketSessionStore, authID string, reason string) {
+func closeWebsocketSessionsInStoreForAuthID(store *codexWebsocketSessionStore, authID string, reason string, logPrefix string, onRemove func(string)) {
 	authID = strings.TrimSpace(authID)
 	if authID == "" || store == nil {
 		return
@@ -1371,11 +1595,43 @@ func closeCodexWebsocketSessionsInStoreForAuthID(store *codexWebsocketSessionSto
 			continue
 		}
 		delete(store.sessions, matches[i].sessionID)
+		if onRemove != nil {
+			onRemove(matches[i].sessionID)
+		}
 		toClose = append(toClose, current)
 	}
 	store.mu.Unlock()
 
 	for i := range toClose {
-		closeCodexWebsocketSession(toClose[i], reason)
+		closeWebsocketSession(toClose[i], reason, logPrefix)
 	}
+}
+
+func logWebsocketConnectedWithReused(logPrefix string, sess *codexWebsocketSession, sessionID string, authID string, wsURL string, reused bool) {
+	sessionStr := strings.TrimSpace(sessionID)
+	sessionKind := sessionObjectKind(sess)
+	if reused {
+		log.Infof("%s websockets: upstream connected session=%s auth=%s url=%s session_object=%s reused=true", logPrefix, sessionStr, strings.TrimSpace(authID), strings.TrimSpace(wsURL), sessionKind)
+		return
+	}
+	log.Infof("%s websockets: upstream connected session=%s auth=%s url=%s session_object=%s reused=false", logPrefix, sessionStr, strings.TrimSpace(authID), strings.TrimSpace(wsURL), sessionKind)
+}
+
+func logWebsocketDisconnectedWithLastEvent(logPrefix string, sess *codexWebsocketSession, sessionID string, authID string, wsURL string, reason string, lastEvent string, err error) {
+	sessionStr := strings.TrimSpace(sessionID)
+	sessionKind := sessionObjectKind(sess)
+	terminalStatus := isTerminalEvent(lastEvent)
+	if err != nil {
+		if lastEvent != "" {
+			log.Infof("%s websockets: upstream disconnected session=%s auth=%s url=%s session_object=%s reason=%s last_event=%s is_terminal=%t err=%v", logPrefix, sessionStr, strings.TrimSpace(authID), strings.TrimSpace(wsURL), sessionKind, strings.TrimSpace(reason), lastEvent, terminalStatus, err)
+			return
+		}
+		log.Infof("%s websockets: upstream disconnected session=%s auth=%s url=%s session_object=%s reason=%s is_terminal=false err=%v", logPrefix, sessionStr, strings.TrimSpace(authID), strings.TrimSpace(wsURL), sessionKind, strings.TrimSpace(reason), err)
+		return
+	}
+	if lastEvent != "" {
+		log.Infof("%s websockets: upstream disconnected session=%s auth=%s url=%s session_object=%s reason=%s last_event=%s is_terminal=%t", logPrefix, sessionStr, strings.TrimSpace(authID), strings.TrimSpace(wsURL), sessionKind, strings.TrimSpace(reason), lastEvent, terminalStatus)
+		return
+	}
+	log.Infof("%s websockets: upstream disconnected session=%s auth=%s url=%s session_object=%s reason=%s is_terminal=false", logPrefix, sessionStr, strings.TrimSpace(authID), strings.TrimSpace(wsURL), sessionKind, strings.TrimSpace(reason))
 }
