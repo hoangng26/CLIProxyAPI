@@ -84,6 +84,31 @@ func TestBuildAPIKeyClientsCounts(t *testing.T) {
 	}
 }
 
+func TestCountOpenAIChatResponsesClients(t *testing.T) {
+	if got := CountOpenAIChatResponsesClients(nil); got != 0 {
+		t.Fatalf("CountOpenAIChatResponsesClients(nil) = %d, want 0", got)
+	}
+	cfg := &config.Config{
+		OpenAIChatResponses: []config.OpenAIChatResponses{
+			{
+				Name:          "enabled",
+				APIKeyEntries: []config.OpenAIChatResponsesAPIKey{{APIKey: "r1"}, {APIKey: "r2"}},
+			},
+			{
+				Name:          "disabled",
+				Disabled:      true,
+				APIKeyEntries: []config.OpenAIChatResponsesAPIKey{{APIKey: "r3"}},
+			},
+			{
+				Name: "keyless",
+			},
+		},
+	}
+	if got := CountOpenAIChatResponsesClients(cfg); got != 2 {
+		t.Fatalf("CountOpenAIChatResponsesClients() = %d, want 2", got)
+	}
+}
+
 func TestNormalizeAuthStripsTemporalFields(t *testing.T) {
 	now := time.Now()
 	auth := &coreauth.Auth{

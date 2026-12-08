@@ -653,6 +653,14 @@ func BuildConfigChangeDetails(oldCfg, newCfg *config.Config) []string {
 		}
 	}
 
+	// OpenAI Chat-to-Responses providers (summarized)
+	if chatResponses := DiffOpenAIChatResponses(oldCfg.OpenAIChatResponses, newCfg.OpenAIChatResponses); len(chatResponses) > 0 {
+		changes = append(changes, "openai-chat-responses:")
+		for _, c := range chatResponses {
+			changes = append(changes, "  "+c)
+		}
+	}
+
 	// Vertex-compatible API keys
 	if len(oldCfg.VertexCompatAPIKey) != len(newCfg.VertexCompatAPIKey) {
 		changes = append(changes, fmt.Sprintf("vertex-api-key count: %d -> %d", len(oldCfg.VertexCompatAPIKey), len(newCfg.VertexCompatAPIKey)))

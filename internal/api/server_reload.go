@@ -262,9 +262,17 @@ func (s *Server) UpdateClientsContext(ctx context.Context, cfg *config.Config) b
 		}
 		liteLLMCount += len(entry.APIKeyEntries)
 	}
+	openAIChatResponsesCount := 0
+	for i := range cfg.OpenAIChatResponses {
+		entry := cfg.OpenAIChatResponses[i]
+		if entry.Disabled {
+			continue
+		}
+		openAIChatResponsesCount += len(entry.APIKeyEntries)
+	}
 
-	total := authEntries + geminiAPIKeyCount + interactionsAPIKeyCount + claudeAPIKeyCount + codexAPIKeyCount + xaiAPIKeyCount + metaAPIKeyCount + commandCodeAPIKeyCount + vertexAICompatCount + openAICompatCount + liteLLMCount
-	fmt.Printf("server clients and configuration updated: %d clients (%d auth entries + %d Gemini API keys + %d Interactions API keys + %d Claude API keys + %d Codex keys + %d xAI keys + %d Meta API keys + %d CommandCode API keys + %d Vertex-compat + %d OpenAI-compat + %d LiteLLM)\n",
+	total := authEntries + geminiAPIKeyCount + interactionsAPIKeyCount + claudeAPIKeyCount + codexAPIKeyCount + xaiAPIKeyCount + metaAPIKeyCount + commandCodeAPIKeyCount + vertexAICompatCount + openAICompatCount + liteLLMCount + openAIChatResponsesCount
+	fmt.Printf("server clients and configuration updated: %d clients (%d auth entries + %d Gemini API keys + %d Interactions API keys + %d Claude API keys + %d Codex keys + %d xAI keys + %d Meta API keys + %d CommandCode API keys + %d Vertex-compat + %d OpenAI-compat + %d LiteLLM + %d OpenAI-chat-responses)\n",
 		total,
 		authEntries,
 		geminiAPIKeyCount,
@@ -277,6 +285,7 @@ func (s *Server) UpdateClientsContext(ctx context.Context, cfg *config.Config) b
 		vertexAICompatCount,
 		openAICompatCount,
 		liteLLMCount,
+		openAIChatResponsesCount,
 	)
 	return ctx.Err() == nil
 }
