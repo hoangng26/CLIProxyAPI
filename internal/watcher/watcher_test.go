@@ -73,11 +73,14 @@ func TestBuildAPIKeyClientsCounts(t *testing.T) {
 		OpenAICompatibility: []config.OpenAICompatibility{
 			{APIKeyEntries: []config.OpenAICompatibilityAPIKey{{APIKey: "o1"}, {APIKey: "o2"}}},
 		},
+		LiteLLM: []config.LiteLLMProvider{
+			{Name: "primary", BaseURL: "https://litellm.example.com", APIKeyEntries: []config.OpenAICompatibilityAPIKey{{APIKey: "l1"}}},
+		},
 	}
 
-	gemini, vertex, claude, codex, xai, meta, commandCode, compat := BuildAPIKeyClients(cfg)
-	if gemini != 3 || vertex != 1 || claude != 1 || codex != 2 || xai != 1 || meta != 1 || commandCode != 1 || compat != 2 {
-		t.Fatalf("unexpected counts: %d %d %d %d %d %d %d %d", gemini, vertex, claude, codex, xai, meta, commandCode, compat)
+	gemini, vertex, claude, codex, xai, meta, commandCode, compat, litellm := BuildAPIKeyClients(cfg)
+	if gemini != 3 || vertex != 1 || claude != 1 || codex != 2 || xai != 1 || meta != 1 || commandCode != 1 || compat != 2 || litellm != 1 {
+		t.Fatalf("unexpected counts: %d %d %d %d %d %d %d %d %d", gemini, vertex, claude, codex, xai, meta, commandCode, compat, litellm)
 	}
 }
 

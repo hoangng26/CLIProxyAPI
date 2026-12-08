@@ -1085,6 +1085,23 @@ upstream:
 #         - api-key: "..."
 #           weight: 5 # optional: weighted-round-robin share; omitted defaults to 1; maximum 1,000,000
 #
+#   # LiteLLM Proxy providers (native passthrough for OpenAI Chat, OpenAI Responses, and Anthropic Messages)
+#
+#   litellm:
+#     - name: "litellm-primary"
+#       disabled: false
+#       prefix: ""
+#       base-url: "https://litellm.example.com" # or https://litellm.example.com/v1
+#       headers: {}
+#       excluded-models: []
+#       models:
+#         - name: "gpt-4o"
+#           alias: "litellm-gpt-4o"
+#       keys:
+#         - api-key: "sk-litellm-..."
+#           weight: 1
+#           proxy-url: ""
+#
 #   # OpenAI compatibility providers
 #
 #   openai-compatibility:

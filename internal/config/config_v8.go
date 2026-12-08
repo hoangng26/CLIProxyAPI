@@ -73,6 +73,7 @@ var v8KeyFamilies = []configPath{
 	{"claude-api-key", "claude"}, {"xai-api-key", "xai"}, {"meta-api-key", "meta"},
 	{"commandcode-api-key", "commandcode"},
 	{"openai-compatibility", "openai-compatibility"},
+	{"litellm", "litellm"},
 }
 
 func buildV8Paths() []configPath {
@@ -427,7 +428,7 @@ func expandV8Groups(groups *yaml.Node, provider string) (*yaml.Node, error) {
 		if err := validateWeightSequenceNode(keys, "api-keys."+provider+".keys"); err != nil {
 			return nil, err
 		}
-		if provider == "openai-compatibility" {
+		if provider == "openai-compatibility" || provider == "litellm" {
 			if yamlPath(group, "disable-image-generation") != nil {
 				return nil, fmt.Errorf("api-keys.%s: unsupported group field disable-image-generation", provider)
 			}
@@ -516,7 +517,7 @@ func groupLegacyKeys(keys *yaml.Node, provider string) *yaml.Node {
 	out := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
 	for index, entry := range keys.Content {
 		group := deepCopyNode(entry)
-		if provider == "openai-compatibility" {
+		if provider == "openai-compatibility" || provider == "litellm" {
 			entries := yamlPath(group, "api-key-entries")
 			if entries == nil {
 				entries = &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}

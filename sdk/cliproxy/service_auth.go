@@ -783,8 +783,44 @@ func resolveCooldownStateAuthDir(cfg *config.Config) (string, error) {
 	return authDir, nil
 }
 
-func openAICompatInfoFromAuth(a *coreauth.Auth) (providerKey string, compatName string, ok bool) {
+func isLiteLLMAuth(a *coreauth.Auth) bool {
 	if a == nil {
+		return false
+	}
+	p := strings.ToLower(strings.TrimSpace(a.Provider))
+	if p == "litellm" || strings.HasPrefix(p, "litellm-") {
+		return true
+	}
+	if len(a.Attributes) > 0 {
+		pk := strings.ToLower(strings.TrimSpace(a.Attributes["provider_key"]))
+		if pk == "litellm" || strings.HasPrefix(pk, "litellm-") {
+			return true
+		}
+	}
+	return false
+}
+
+func liteLLMInfoFromAuth(a *coreauth.Auth) (providerKey string, compatName string, ok bool) {
+	if !isLiteLLMAuth(a) {
+		return "", "", false
+	}
+	if len(a.Attributes) > 0 {
+		providerKey = strings.TrimSpace(a.Attributes["provider_key"])
+		compatName = strings.TrimSpace(a.Attributes["compat_name"])
+	}
+	if compatName == "" {
+		compatName = strings.TrimSpace(a.Label)
+	}
+	if providerKey == "" {
+		providerKey = util.LiteLLMProviderKey(compatName)
+	} else {
+		providerKey = util.LiteLLMProviderKey(providerKey)
+	}
+	return providerKey, compatName, true
+}
+
+func openAICompatInfoFromAuth(a *coreauth.Auth) (providerKey string, compatName string, ok bool) {
+	if a == nil || isLiteLLMAuth(a) {
 		return "", "", false
 	}
 	if len(a.Attributes) > 0 {

@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -373,6 +374,93 @@ func (cfg *Config) SanitizeOpenAICompatibility() {
 		out = append(out, e)
 	}
 	cfg.OpenAICompatibility = out
+}
+
+// NormalizeLiteLLMBaseURL trims whitespace, trailing slashes, and a trailing /v1 segment.
+func NormalizeLiteLLMBaseURL(raw string) string {
+	trimmed := strings.TrimRight(strings.TrimSpace(raw), "/")
+	if len(trimmed) >= 3 && strings.EqualFold(trimmed[len(trimmed)-3:], "/v1") {
+		trimmed = strings.TrimRight(trimmed[:len(trimmed)-3], "/")
+	}
+	return trimmed
+}
+
+// ValidateLiteLLMProviders validates LiteLLM provider names and HTTP(S) base URLs.
+func (cfg *Config) ValidateLiteLLMProviders() error {
+	if cfg == nil {
+		return nil
+	}
+	seenNames := make(map[string]struct{}, len(cfg.LiteLLM))
+	for i := range cfg.LiteLLM {
+		entry := cfg.LiteLLM[i]
+		name := strings.TrimSpace(entry.Name)
+		if name == "" {
+			return fmt.Errorf("litellm[%d]: name is required", i)
+		}
+		nameKey := strings.ToLower(name)
+		if _, exists := seenNames[nameKey]; exists {
+			return fmt.Errorf("litellm: duplicate name %q", name)
+		}
+		seenNames[nameKey] = struct{}{}
+		rawURL := strings.TrimSpace(entry.BaseURL)
+		u, errParse := url.Parse(rawURL)
+		if errParse != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return fmt.Errorf("litellm[%d].base-url: must be an HTTP(S) URL with host", i)
+		}
+	}
+	return nil
+}
+
+// SanitizeLiteLLM normalizes named LiteLLM Proxy provider groups while preserving keyless entries.
+func (cfg *Config) SanitizeLiteLLM() {
+	if cfg == nil || len(cfg.LiteLLM) == 0 {
+		return
+	}
+	out := make([]LiteLLMProvider, 0, len(cfg.LiteLLM))
+	seenNames := make(map[string]struct{}, len(cfg.LiteLLM))
+	for _, entry := range cfg.LiteLLM {
+		entry.Name = strings.TrimSpace(entry.Name)
+		entry.Prefix = normalizeModelPrefix(entry.Prefix)
+		entry.BaseURL = NormalizeLiteLLMBaseURL(entry.BaseURL)
+		entry.Headers = NormalizeHeaders(entry.Headers)
+		entry.ExcludedModels = NormalizeExcludedModels(entry.ExcludedModels)
+		keys := make([]OpenAICompatibilityAPIKey, 0, len(entry.APIKeyEntries))
+		for _, key := range entry.APIKeyEntries {
+			key.APIKey = strings.TrimSpace(key.APIKey)
+			key.ProxyURL = strings.TrimSpace(key.ProxyURL)
+			if key.APIKey != "" {
+				keys = append(keys, key)
+			}
+		}
+		entry.APIKeyEntries = keys
+		models := make([]OpenAICompatibilityModel, 0, len(entry.Models))
+		seenModels := make(map[string]struct{}, len(entry.Models))
+		for _, model := range entry.Models {
+			model.Name = strings.TrimSpace(model.Name)
+			model.Alias = strings.TrimSpace(model.Alias)
+			model.DisplayName = strings.TrimSpace(model.DisplayName)
+			if model.Name == "" {
+				continue
+			}
+			modelKey := strings.ToLower(model.Name) + "\x00" + strings.ToLower(model.Alias)
+			if _, exists := seenModels[modelKey]; exists {
+				continue
+			}
+			seenModels[modelKey] = struct{}{}
+			models = append(models, model)
+		}
+		entry.Models = models
+		if entry.Name == "" || entry.BaseURL == "" {
+			continue
+		}
+		nameKey := strings.ToLower(entry.Name)
+		if _, exists := seenNames[nameKey]; exists {
+			continue
+		}
+		seenNames[nameKey] = struct{}{}
+		out = append(out, entry)
+	}
+	cfg.LiteLLM = out
 }
 
 // SanitizeCodexKeys removes Codex API key entries missing a BaseURL.

@@ -563,6 +563,13 @@ func extractRequestScopedErrorRules(auth *Auth, cfg *internalconfig.Config) []in
 		}
 	}
 
+	if isLiteLLMAuth(auth) {
+		if entry := resolveLiteLLMConfigForAuth(cfg, auth, providerKey, compatName); entry != nil {
+			return entry.RequestScopedErrors
+		}
+		return nil
+	}
+
 	if compatName != "" || providerKey != "" || provider == "openai-compatibility" || strings.HasPrefix(provider, "openai-compatibility:") || strings.HasPrefix(provider, "openai-compatible") {
 		if entry := resolveOpenAICompatConfigForAuth(cfg, auth, providerKey, compatName); entry != nil {
 			return entry.RequestScopedErrors
