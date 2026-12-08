@@ -31,6 +31,18 @@ type preparedOpenAIChatResponsesRequest struct {
 }
 
 func (e *OpenAIChatResponsesExecutor) prepareRequestDoc(ctx context.Context, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options, stream bool) (*preparedOpenAIChatResponsesRequest, error) {
+	return e.prepareRequestDocWithTransform(ctx, auth, req, opts, stream, nil, nil)
+}
+
+func (e *OpenAIChatResponsesExecutor) prepareRequestDocWithTransform(
+	ctx context.Context,
+	auth *cliproxyauth.Auth,
+	req cliproxyexecutor.Request,
+	opts cliproxyexecutor.Options,
+	stream bool,
+	beforeFinalize func(doc *ojson.Doc),
+	afterFinalize func(doc *ojson.Doc),
+) (*preparedOpenAIChatResponsesRequest, error) {
 	baseModel := thinking.ParseSuffix(req.Model).ModelName
 	from := opts.SourceFormat
 	responseFormat := cliproxyexecutor.ResponseFormatOrSource(opts)
@@ -70,10 +82,17 @@ func (e *OpenAIChatResponsesExecutor) prepareRequestDoc(ctx context.Context, aut
 	if errCache := e.applyPromptCacheKeyDoc(ctx, group, from, baseModel, req, opts, doc); errCache != nil {
 		return nil, errCache
 	}
+	if beforeFinalize != nil {
+		beforeFinalize(doc)
+	}
 
 	// Finalize payload rules once as the final semantic barrier before serialization.
 	finalizePayload := helps.NewPayloadFinalizer(e.cfg, e.Identifier(), baseModel, to.String(), "", originalTranslated, req, opts, auth)
 	helps.FinalizePayloadDoc(helps.WithPayloadFinalizer(ctx, finalizePayload), doc)
+
+	if afterFinalize != nil {
+		afterFinalize(doc)
+	}
 
 	return &preparedOpenAIChatResponsesRequest{
 		applyPatch:      applyPatch,

@@ -265,3 +265,132 @@ func ensureOpenAIChatResponsesUserAgent(r *http.Request, clientHeaders ...http.H
 	}
 	misc.EnsureHeader(r.Header, util.ResolveClientHeaders(r, clientHeaders...), "User-Agent", openAIChatResponsesDefaultUserAgent)
 }
+
+// OpenAIChatResponsesAutoExecutor routes OpenAI Chat-to-Responses requests to the
+// WebSocket transport only when the downstream transport is WebSocket and the selected
+// auth enables WebSockets. Otherwise it delegates to the HTTP executor.
+type OpenAIChatResponsesAutoExecutor struct {
+	httpExec *OpenAIChatResponsesExecutor
+	wsExec   *OpenAIChatResponsesWebsocketsExecutor
+}
+
+// NewOpenAIChatResponsesAutoExecutor creates an auto-routing executor bound to a provider key.
+func NewOpenAIChatResponsesAutoExecutor(provider string, cfg *config.Config) *OpenAIChatResponsesAutoExecutor {
+	return &OpenAIChatResponsesAutoExecutor{
+		httpExec: NewOpenAIChatResponsesExecutor(provider, cfg),
+		wsExec:   NewOpenAIChatResponsesWebsocketsExecutor(provider, cfg),
+	}
+}
+
+// Identifier implements cliproxyauth.ProviderExecutor.
+func (e *OpenAIChatResponsesAutoExecutor) Identifier() string {
+	if e != nil && e.httpExec != nil {
+		return e.httpExec.Identifier()
+	}
+	if e != nil && e.wsExec != nil {
+		return e.wsExec.Identifier()
+	}
+	return constant.OpenAIChatResponses
+}
+
+// UsesConfig reports whether the executor is bound to the provided config snapshot.
+func (e *OpenAIChatResponsesAutoExecutor) UsesConfig(cfg *config.Config) bool {
+	return e != nil && e.httpExec != nil && e.httpExec.UsesConfig(cfg)
+}
+
+// SupportsApplyPatch requires both selectable transports to support apply_patch.
+func (e *OpenAIChatResponsesAutoExecutor) SupportsApplyPatch() bool {
+	return e != nil && e.httpExec != nil && e.wsExec != nil && e.httpExec.SupportsApplyPatch() && e.wsExec.SupportsApplyPatch()
+}
+
+// PrepareRequest injects credentials and custom headers into an outgoing HTTP request.
+func (e *OpenAIChatResponsesAutoExecutor) PrepareRequest(req *http.Request, auth *cliproxyauth.Auth) error {
+	if e == nil || e.httpExec == nil {
+		return nil
+	}
+	return e.httpExec.PrepareRequest(req, auth)
+}
+
+// HttpRequest injects credentials into req and executes it using the proxy-aware HTTP client.
+func (e *OpenAIChatResponsesAutoExecutor) HttpRequest(ctx context.Context, auth *cliproxyauth.Auth, req *http.Request) (*http.Response, error) {
+	if e == nil || e.httpExec == nil {
+		return nil, fmt.Errorf("openai chat responses auto executor: http executor is nil")
+	}
+	return e.httpExec.HttpRequest(ctx, auth, req)
+}
+
+// Execute executes a non-streaming request, routing to WebSocket when enabled.
+func (e *OpenAIChatResponsesAutoExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (cliproxyexecutor.Response, error) {
+	if e == nil || e.httpExec == nil || e.wsExec == nil {
+		return cliproxyexecutor.Response{}, fmt.Errorf("openai chat responses auto executor: executor is nil")
+	}
+	if cliproxyexecutor.DownstreamWebsocket(ctx) && authWebsocketsEnabled(auth) {
+		return e.wsExec.Execute(ctx, auth, req, opts)
+	}
+	if cliproxyexecutor.RequiredUpstreamWebsocket(ctx) {
+		return cliproxyexecutor.Response{}, cliproxyexecutor.NewUpstreamWebsocketReplayRequiredError()
+	}
+	return e.httpExec.Execute(ctx, auth, req, opts)
+}
+
+// ExecuteStream executes a streaming request, routing to WebSocket when enabled.
+func (e *OpenAIChatResponsesAutoExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (*cliproxyexecutor.StreamResult, error) {
+	if e == nil || e.httpExec == nil || e.wsExec == nil {
+		return nil, fmt.Errorf("openai chat responses auto executor: executor is nil")
+	}
+	if cliproxyexecutor.DownstreamWebsocket(ctx) && authWebsocketsEnabled(auth) {
+		return e.wsExec.ExecuteStream(ctx, auth, req, opts)
+	}
+	if cliproxyexecutor.RequiredUpstreamWebsocket(ctx) {
+		return nil, cliproxyexecutor.NewUpstreamWebsocketReplayRequiredError()
+	}
+	return e.httpExec.ExecuteStream(ctx, auth, req, opts)
+}
+
+// Refresh delegates credential refresh to the underlying HTTP executor.
+func (e *OpenAIChatResponsesAutoExecutor) Refresh(ctx context.Context, auth *cliproxyauth.Auth) (*cliproxyauth.Auth, error) {
+	if e == nil || e.httpExec == nil {
+		return nil, fmt.Errorf("openai chat responses auto executor: http executor is nil")
+	}
+	return e.httpExec.Refresh(ctx, auth)
+}
+
+// CountTokens delegates token counting to the underlying HTTP executor.
+func (e *OpenAIChatResponsesAutoExecutor) CountTokens(ctx context.Context, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (cliproxyexecutor.Response, error) {
+	if e == nil || e.httpExec == nil {
+		return cliproxyexecutor.Response{}, fmt.Errorf("openai chat responses auto executor: http executor is nil")
+	}
+	return e.httpExec.CountTokens(ctx, auth, req, opts)
+}
+
+// CloseExecutionSession closes any active upstream WebSocket session for sessionID.
+func (e *OpenAIChatResponsesAutoExecutor) CloseExecutionSession(sessionID string) {
+	if e == nil || e.wsExec == nil {
+		return
+	}
+	e.wsExec.CloseExecutionSession(sessionID)
+}
+
+// SharesExecutionSessionsWith reports whether two executors share the same WebSocket session store.
+func (e *OpenAIChatResponsesAutoExecutor) SharesExecutionSessionsWith(other cliproxyauth.ProviderExecutor) bool {
+	if e == nil || e.wsExec == nil {
+		return false
+	}
+	return e.wsExec.SharesExecutionSessionsWith(other)
+}
+
+// CloseAuthExecutionSessions closes all active upstream WebSocket sessions bound to authID.
+func (e *OpenAIChatResponsesAutoExecutor) CloseAuthExecutionSessions(authID string) {
+	if e == nil || e.wsExec == nil {
+		return
+	}
+	e.wsExec.CloseAuthExecutionSessions(authID)
+}
+
+// UpstreamDisconnectChan returns the upstream disconnect notification channel for sessionID.
+func (e *OpenAIChatResponsesAutoExecutor) UpstreamDisconnectChan(sessionID string) <-chan error {
+	if e == nil || e.wsExec == nil {
+		return nil
+	}
+	return e.wsExec.UpstreamDisconnectChan(sessionID)
+}
