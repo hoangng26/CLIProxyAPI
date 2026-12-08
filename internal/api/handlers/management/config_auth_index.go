@@ -451,7 +451,7 @@ func (h *Handler) injectV8APIKeyAuthIndexesLocked(root *yaml.Node, data []byte) 
 			continue
 		}
 
-		if providerName == "openai-compatibility" {
+		if providerName == "openai-compatibility" || providerName == "litellm" {
 			validGroupIdx := 0
 			for _, group := range groupsNode.Content {
 				if group == nil || group.Kind != yaml.MappingNode {
@@ -464,12 +464,15 @@ func (h *Handler) injectV8APIKeyAuthIndexesLocked(root *yaml.Node, data []byte) 
 				targetGroupIdxStr := strconv.Itoa(validGroupIdx)
 				validGroupIdx++
 
-				isOpenAICompatAuth := func(a *coreauth.Auth) bool {
+				isGroupAuth := func(a *coreauth.Auth) bool {
 					if a == nil || a.Attributes == nil {
 						return false
 					}
 					if a.Attributes["config_index"] != targetGroupIdxStr {
 						return false
+					}
+					if providerName == "litellm" {
+						return a.Provider == "litellm" || strings.HasPrefix(a.Provider, "litellm-")
 					}
 					return a.Provider == "openai-compatibility" || strings.HasPrefix(a.Provider, "openai-compatible-")
 				}
@@ -477,7 +480,7 @@ func (h *Handler) injectV8APIKeyAuthIndexesLocked(root *yaml.Node, data []byte) 
 				keysNode := configV8Node(group, []string{"keys"})
 				if keysNode == nil || keysNode.Kind != yaml.SequenceNode || len(keysNode.Content) == 0 {
 					for _, a := range auths {
-						if isOpenAICompatAuth(a) && a.Attributes["api_key"] == "" {
+						if isGroupAuth(a) && a.Attributes["api_key"] == "" {
 							if idx := resolveAuthIndex(a); idx != "" {
 								setMapScalar(group, "auth_index", idx)
 							}
@@ -489,7 +492,7 @@ func (h *Handler) injectV8APIKeyAuthIndexesLocked(root *yaml.Node, data []byte) 
 
 				var groupAuths []*coreauth.Auth
 				for _, a := range auths {
-					if isOpenAICompatAuth(a) {
+					if isGroupAuth(a) {
 						groupAuths = append(groupAuths, a)
 					}
 				}

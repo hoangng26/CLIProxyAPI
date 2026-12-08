@@ -12,7 +12,10 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
-const openAICompatibleProviderPrefix = "openai-compatible-"
+const (
+	openAICompatibleProviderPrefix = "openai-compatible-"
+	liteLLMProviderPrefix          = "litellm-"
+)
 
 // OpenAICompatibleProviderKey returns the internal provider key for an OpenAI-compatible provider.
 func OpenAICompatibleProviderKey(name string) string {
@@ -24,6 +27,18 @@ func OpenAICompatibleProviderKey(name string) string {
 		return name
 	}
 	return openAICompatibleProviderPrefix + name
+}
+
+// LiteLLMProviderKey returns the internal provider key for a named LiteLLM Proxy provider.
+func LiteLLMProviderKey(name string) string {
+	name = strings.ToLower(strings.TrimSpace(name))
+	if name == "" || name == "litellm" || strings.HasPrefix(name, liteLLMProviderPrefix) {
+		if name == "" {
+			return "litellm"
+		}
+		return name
+	}
+	return liteLLMProviderPrefix + name
 }
 
 // GetProviderName determines all AI service providers capable of serving a registered model.

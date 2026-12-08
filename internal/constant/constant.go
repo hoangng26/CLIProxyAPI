@@ -33,4 +33,7 @@ const (
 
 	// CommandCode represents the CommandCode provider identifier.
 	CommandCode = "commandcode"
+
+	// LiteLLM represents the LiteLLM Proxy provider identifier.
+	LiteLLM = "litellm"
 )
