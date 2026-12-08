@@ -34,8 +34,8 @@ func validateCredentialWeightsNode(node *yaml.Node) error {
 		if !families[name] {
 			continue
 		}
-		if name == "openai-compatibility" {
-			if errValidate := validateOpenAICompatibilityWeightNodes(value); errValidate != nil {
+		if name == "openai-compatibility" || name == "litellm" {
+			if errValidate := validateNamedGroupWeightNodes(value, name); errValidate != nil {
 				return errValidate
 			}
 		} else if errValidate := validateWeightSequenceNode(value, name); errValidate != nil {
@@ -80,7 +80,7 @@ func validateWeightMappingNode(mapping *yaml.Node, path string) error {
 	return nil
 }
 
-func validateOpenAICompatibilityWeightNodes(sequence *yaml.Node) error {
+func validateNamedGroupWeightNodes(sequence *yaml.Node, family string) error {
 	if sequence == nil || sequence.Kind != yaml.SequenceNode {
 		return nil
 	}
@@ -92,7 +92,7 @@ func validateOpenAICompatibilityWeightNodes(sequence *yaml.Node) error {
 			if provider.Content[index].Value != "api-key-entries" {
 				continue
 			}
-			path := fmt.Sprintf("openai-compatibility[%d].api-key-entries", providerIndex)
+			path := fmt.Sprintf("%s[%d].api-key-entries", family, providerIndex)
 			if errValidate := validateWeightSequenceNode(provider.Content[index+1], path); errValidate != nil {
 				return errValidate
 			}
@@ -151,6 +151,14 @@ func (cfg *Config) ValidateCredentialWeights() error {
 			weight := cfg.OpenAICompatibility[providerIndex].APIKeyEntries[keyIndex].Weight
 			if errValidate := ValidateCredentialWeight(weight); errValidate != nil {
 				return fmt.Errorf("openai-compatibility[%d].api-key-entries[%d].weight: %w", providerIndex, keyIndex, errValidate)
+			}
+		}
+	}
+	for providerIndex := range cfg.LiteLLM {
+		for keyIndex := range cfg.LiteLLM[providerIndex].APIKeyEntries {
+			weight := cfg.LiteLLM[providerIndex].APIKeyEntries[keyIndex].Weight
+			if errValidate := ValidateCredentialWeight(weight); errValidate != nil {
+				return fmt.Errorf("litellm[%d].api-key-entries[%d].weight: %w", providerIndex, keyIndex, errValidate)
 			}
 		}
 	}

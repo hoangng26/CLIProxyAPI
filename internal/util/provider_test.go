@@ -97,3 +97,22 @@ func TestResolveAutoModel_PrefersExplicitlyRegisteredAutoModel(t *testing.T) {
 		t.Fatalf("ResolveAutoModel(%q) after unregister = %q, want %q", "auto", got, "gpt-newer-auto-test")
 	}
 }
+
+func TestLiteLLMProviderKey(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{in: "", want: "litellm"},
+		{in: "   ", want: "litellm"},
+		{in: "litellm", want: "litellm"},
+		{in: "LiteLLM", want: "litellm"},
+		{in: "Primary", want: "litellm-primary"},
+		{in: "litellm-prod", want: "litellm-prod"},
+	}
+	for _, tc := range cases {
+		if got := util.LiteLLMProviderKey(tc.in); got != tc.want {
+			t.Fatalf("LiteLLMProviderKey(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}

@@ -2,6 +2,7 @@ package cliproxy
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/thinking"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
 	sdkAuth "github.com/router-for-me/CLIProxyAPI/v8/sdk/auth"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
@@ -70,6 +72,38 @@ func (s *Service) registerModelsForAuthWithConfigAndCache(ctx context.Context, c
 		}
 	}
 	provider := strings.ToLower(strings.TrimSpace(a.Provider))
+	if liteLLMProviderKey, liteLLMName, isLiteLLM := liteLLMInfoFromAuth(a); isLiteLLM {
+		if cfg == nil {
+			return s.unregisterModelsForAuthFenced(a, fence)
+		}
+		var group *config.LiteLLMProvider
+		if a.Attributes != nil && a.AuthSourceKind() == coreauth.AuthSourceConfig {
+			if index, errIndex := strconv.Atoi(strings.TrimSpace(a.Attributes[coreauth.AttributeConfigIndex])); errIndex == nil && index >= 0 && index < len(cfg.LiteLLM) && !cfg.LiteLLM[index].Disabled {
+				group = &cfg.LiteLLM[index]
+			}
+		}
+		if group == nil {
+			for i := range cfg.LiteLLM {
+				candidate := &cfg.LiteLLM[i]
+				if candidate.Disabled {
+					continue
+				}
+				if strings.EqualFold(strings.TrimSpace(candidate.Name), liteLLMName) || strings.EqualFold(util.LiteLLMProviderKey(candidate.Name), liteLLMProviderKey) {
+					group = candidate
+					break
+				}
+			}
+		}
+		if group == nil {
+			return s.unregisterModelsForAuthFenced(a, fence)
+		}
+		ms := buildLiteLLMConfigModels(group)
+		ms = applyExcludedModels(ms, group.ExcludedModels)
+		if len(ms) == 0 {
+			return s.unregisterModelsForAuthFenced(a, fence)
+		}
+		return s.registerResolvedModelsForAuthFenced(a, fence, liteLLMProviderKey, applyModelPrefixes(ms, a.Prefix, cfg.ForceModelPrefix))
+	}
 	compatProviderKey, compatDisplayName, compatDetected := openAICompatInfoFromAuth(a)
 	if compatDetected {
 		provider = "openai-compatibility"
@@ -769,6 +803,23 @@ func buildConfiguredModelInfo(model modelEntry, ownedBy, modelType string, creat
 		info.IsCompat = compatModel.GetIsCompat()
 	}
 	return info
+}
+
+func buildLiteLLMConfigModels(group *config.LiteLLMProvider) []*ModelInfo {
+	if group == nil || len(group.Models) == 0 {
+		return nil
+	}
+	compat := &config.OpenAICompatibility{
+		Name:   group.Name,
+		Models: group.Models,
+	}
+	models := buildOpenAICompatibilityConfigModels(compat)
+	for _, m := range models {
+		if m != nil && m.Type == "openai-compatibility" {
+			m.Type = "litellm"
+		}
+	}
+	return models
 }
 
 func buildOpenAICompatibilityConfigModels(compat *config.OpenAICompatibility) []*ModelInfo {
