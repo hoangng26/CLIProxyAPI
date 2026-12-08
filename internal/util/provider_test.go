@@ -5,9 +5,32 @@ import (
 	"testing"
 	"time"
 
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/constant"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
 )
+
+func TestOpenAIChatResponsesProviderKey(t *testing.T) {
+	if constant.OpenAIChatResponses != "openai-chat-responses" {
+		t.Fatalf("constant.OpenAIChatResponses = %q, want %q", constant.OpenAIChatResponses, "openai-chat-responses")
+	}
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{in: "", want: "openai-chat-responses"},
+		{in: "   ", want: "openai-chat-responses"},
+		{in: "openai-chat-responses", want: "openai-chat-responses"},
+		{in: "OpenAI-Primary", want: "openai-chat-responses-openai-primary"},
+		{in: "  TeamA  ", want: "openai-chat-responses-teama"},
+		{in: "openai-chat-responses-custom", want: "openai-chat-responses-custom"},
+	}
+	for _, tc := range cases {
+		if got := util.OpenAIChatResponsesProviderKey(tc.in); got != tc.want {
+			t.Fatalf("OpenAIChatResponsesProviderKey(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
 
 // TestMaskSensitiveQueryMasksValue covers the related half of issue #6666:
 // deleting a client API key by value passes the secret as ?value=, so the

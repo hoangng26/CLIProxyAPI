@@ -59,10 +59,16 @@ func isFileBackedUsageAuth(auth *coreauth.Auth) bool {
 }
 
 func apiKeyUsageProviderKey(auth *coreauth.Auth) string {
+	if auth == nil {
+		return "unknown"
+	}
 	provider := strings.ToLower(strings.TrimSpace(auth.Provider))
 	if auth.Attributes != nil {
-		if compatName := strings.TrimSpace(auth.Attributes["compat_name"]); compatName != "" {
-			provider = strings.ToLower(compatName)
+		for _, attrKey := range []string{"compat_name", "responses_name"} {
+			if groupName := strings.TrimSpace(auth.Attributes[attrKey]); groupName != "" {
+				provider = strings.ToLower(groupName)
+				break
+			}
 		}
 	}
 	if provider == "" {

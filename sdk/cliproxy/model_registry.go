@@ -4,6 +4,7 @@ import (
 	"maps"
 	"strings"
 
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/constant"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/watcher/diff"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
@@ -80,6 +81,8 @@ func newModelRegistrationFence(a *coreauth.Auth, cfg *config.Config) modelRegist
 	provider := strings.ToLower(strings.TrimSpace(a.Provider))
 	if _, _, isLiteLLM := liteLLMInfoFromAuth(a); isLiteLLM {
 		provider = "litellm"
+	} else if _, _, isResponses := openAIChatResponsesInfoFromAuth(a); isResponses {
+		provider = constant.OpenAIChatResponses
 	} else if _, _, compat := openAICompatInfoFromAuth(a); compat {
 		provider = "openai-compatibility"
 	}

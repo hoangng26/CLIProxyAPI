@@ -14,7 +14,8 @@ import (
 )
 
 // ConfigSynthesizer generates Auth entries from configuration API keys.
-// It handles Gemini, Interactions, Claude, Codex, xAI, OpenAI-compat, and Vertex-compat providers.
+// It handles Gemini, Interactions, Claude, Codex, xAI, Meta, CommandCode,
+// OpenAI-compat, OpenAI-chat-responses, and Vertex-compat providers.
 type ConfigSynthesizer struct{}
 
 // NewConfigSynthesizer creates a new ConfigSynthesizer instance.
@@ -29,23 +30,11 @@ func authProxyConnectionPool(pool *config.ProxyConnectionPoolConfig) *coreauth.P
 	return credentials.ConnectionPoolOverride(pool)
 }
 
-// openAICompatConnectionPool resolves the pool override for one OpenAI-compatible
-// key: the per-key block wins field by field, so a key that overrides only one value
-// keeps inheriting the provider-group default for the rest.
-// OpenAICompatConnectionPool resolves the effective connection-pool config for an OpenAI-compatible entry.
-func OpenAICompatConnectionPool(compat *config.OpenAICompatibility, entry *config.OpenAICompatibilityAPIKey) *config.ProxyConnectionPoolConfig {
-	return openAICompatConnectionPool(compat, entry)
-}
-
-func openAICompatConnectionPool(compat *config.OpenAICompatibility, entry *config.OpenAICompatibilityAPIKey) *config.ProxyConnectionPoolConfig {
-	var group *config.ProxyConnectionPoolConfig
-	if compat != nil {
-		group = compat.ConnectionPool
-	}
-	if entry == nil || entry.ConnectionPool == nil {
+func mergeConnectionPool(group, entry *config.ProxyConnectionPoolConfig) *config.ProxyConnectionPoolConfig {
+	if entry == nil {
 		return group
 	}
-	merged := *entry.ConnectionPool
+	merged := *entry
 	if group != nil {
 		if merged.Enabled == nil {
 			merged.Enabled = group.Enabled
@@ -67,6 +56,34 @@ type ConfigCredential struct {
 	Family   string
 	Index    int
 	KeyIndex int
+}
+
+// OpenAICompatConnectionPool resolves the effective connection-pool config for an OpenAI-compatible entry.
+func OpenAICompatConnectionPool(compat *config.OpenAICompatibility, entry *config.OpenAICompatibilityAPIKey) *config.ProxyConnectionPoolConfig {
+	return openAICompatConnectionPool(compat, entry)
+}
+
+func openAICompatConnectionPool(compat *config.OpenAICompatibility, entry *config.OpenAICompatibilityAPIKey) *config.ProxyConnectionPoolConfig {
+	var groupPool, entryPool *config.ProxyConnectionPoolConfig
+	if compat != nil {
+		groupPool = compat.ConnectionPool
+	}
+	if entry != nil {
+		entryPool = entry.ConnectionPool
+	}
+	return mergeConnectionPool(groupPool, entryPool)
+}
+
+// OpenAIChatResponsesConnectionPool resolves the effective connection-pool config for an OpenAI Chat-to-Responses entry.
+func OpenAIChatResponsesConnectionPool(group *config.OpenAIChatResponses, entry *config.OpenAIChatResponsesAPIKey) *config.ProxyConnectionPoolConfig {
+	var groupPool, entryPool *config.ProxyConnectionPoolConfig
+	if group != nil {
+		groupPool = group.ConnectionPool
+	}
+	if entry != nil {
+		entryPool = entry.ConnectionPool
+	}
+	return mergeConnectionPool(groupPool, entryPool)
 }
 
 // Synthesize generates Auth entries from config API keys.
@@ -115,6 +132,8 @@ func (s *ConfigSynthesizer) ConfigCredentials(ctx *SynthesisContext) ([]ConfigCr
 	out = append(out, s.synthesizeOpenAICompat(ctx)...)
 	// LiteLLM Proxy
 	out = append(out, s.synthesizeLiteLLM(ctx)...)
+	// OpenAI-chat-responses
+	out = append(out, s.synthesizeOpenAIChatResponses(ctx)...)
 	// Vertex-compat
 	out = append(out, s.synthesizeVertexCompat(ctx)...)
 
@@ -356,73 +375,116 @@ func (s *ConfigSynthesizer) synthesizeCodexStyleKeys(ctx *SynthesisContext, entr
 	return out
 }
 
-// synthesizeOpenAICompat creates Auth entries for OpenAI-compatible providers.
-func (s *ConfigSynthesizer) synthesizeOpenAICompat(ctx *SynthesisContext) []ConfigCredential {
-	cfg := ctx.Config
+type groupAuthEntry struct {
+	apiKey         string
+	accountID      string
+	weight         *int
+	proxyURL       string
+	connectionPool *config.ProxyConnectionPoolConfig
+	extraAttrs     map[string]string
+}
+
+type groupAuthConfig struct {
+	family              string
+	name                string
+	accountID           string
+	defaultProviderName string
+	idKindPrefix        string
+	nameAttrKey         string
+	providerKeyFunc     func(string) string
+	disabled            bool
+	priority            int
+	prefix              string
+	baseURL             string
+	connectionPool      *config.ProxyConnectionPoolConfig
+	models              []config.OpenAICompatibilityModel
+	headers             map[string]string
+	disableCooling      *bool
+	requestRetry        *int
+	requestScopedErrors []config.RequestScopedErrorRule
+	entries             []groupAuthEntry
+	fallbackExtraAttrs  map[string]string
+}
+
+func (s *ConfigSynthesizer) synthesizeGroupAuths(ctx *SynthesisContext, groups []groupAuthConfig) []ConfigCredential {
 	now := ctx.Now
 	idGen := ctx.IDGenerator
 
 	out := make([]ConfigCredential, 0)
-	for i := range cfg.OpenAICompatibility {
-		compat := &cfg.OpenAICompatibility[i]
-		if compat.Disabled {
+	for i := range groups {
+		group := &groups[i]
+		if group.disabled {
 			continue
 		}
-		prefix := strings.TrimSpace(compat.Prefix)
-		providerName := strings.ToLower(strings.TrimSpace(compat.Name))
+		prefix := strings.TrimSpace(group.prefix)
+		providerName := strings.ToLower(strings.TrimSpace(group.name))
 		if providerName == "" {
-			providerName = "openai-compatibility"
+			providerName = group.defaultProviderName
 		}
-		internalProviderKey := util.OpenAICompatibleProviderKey(providerName)
-		base := strings.TrimSpace(compat.BaseURL)
-		disableCooling := compat.DisableCooling
+		internalProviderKey := group.providerKeyFunc(providerName)
+		base := strings.TrimSpace(group.baseURL)
+		idKind := fmt.Sprintf("%s:%s", group.idKindPrefix, providerName)
+		modelsHash := diff.ComputeOpenAICompatModelsHash(group.models)
 
-		// Handle new APIKeyEntries format (preferred)
-		createdEntries := 0
-		for j := range compat.APIKeyEntries {
-			entry := &compat.APIKeyEntries[j]
-			key := strings.TrimSpace(entry.APIKey)
-			proxyURL := strings.TrimSpace(entry.ProxyURL)
-			effectivePool := openAICompatConnectionPool(compat, entry)
-			idKind := fmt.Sprintf("openai-compatibility:%s", providerName)
-			idParts := []string{key, base, proxyURL}
+		buildAuth := func(entry *groupAuthEntry) *coreauth.Auth {
+			var key, proxyURL string
+			var entryPool *config.ProxyConnectionPoolConfig
+			var idParts []string
+			if entry != nil {
+				key = strings.TrimSpace(entry.apiKey)
+				proxyURL = strings.TrimSpace(entry.proxyURL)
+				entryPool = entry.connectionPool
+				idParts = []string{key, base, proxyURL}
+			} else {
+				idParts = []string{base}
+			}
+			effectivePool := mergeConnectionPool(group.connectionPool, entryPool)
 			if poolID := config.FormatConnectionPoolDedupID(effectivePool); poolID != "" {
 				idParts = append(idParts, poolID)
 			}
 			id, token := idGen.Next(idKind, idParts...)
 			attrs := map[string]string{
-				"source":       fmt.Sprintf("config:%s[%s]", providerName, token),
-				"base_url":     base,
-				"compat_name":  compat.Name,
-				"provider_key": internalProviderKey,
-				"config_index": strconv.Itoa(i),
+				"source":          fmt.Sprintf("config:%s[%s]", providerName, token),
+				"base_url":        base,
+				group.nameAttrKey: group.name,
+				"provider_key":    internalProviderKey,
+				"config_index":    strconv.Itoa(i),
 			}
 			metadata := map[string]any{}
-			if disableCooling != nil {
-				metadata["disable_cooling"] = *disableCooling
+			if group.disableCooling != nil {
+				metadata["disable_cooling"] = *group.disableCooling
 			}
-			addRequestRetryToMetadata(compat.RequestRetry, metadata)
-			addRequestScopedErrorsToMetadata(compat.RequestScopedErrors, metadata)
-			if compat.Priority != 0 {
-				attrs["priority"] = strconv.Itoa(compat.Priority)
+			addRequestRetryToMetadata(group.requestRetry, metadata)
+			addRequestScopedErrorsToMetadata(group.requestScopedErrors, metadata)
+			if group.priority != 0 {
+				attrs["priority"] = strconv.Itoa(group.priority)
 			}
-			accountID := strings.TrimSpace(entry.AccountID)
-			if accountID == "" {
-				accountID = strings.TrimSpace(compat.AccountID)
+			accountID := strings.TrimSpace(group.accountID)
+			if entry != nil {
+				if v := strings.TrimSpace(entry.accountID); v != "" {
+					accountID = v
+				}
+				credentials.ApplyWeight(entry.weight, attrs)
+				if key != "" {
+					attrs["api_key"] = key
+				}
+				for k, v := range entry.extraAttrs {
+					attrs[k] = v
+				}
+			} else {
+				for k, v := range group.fallbackExtraAttrs {
+					attrs[k] = v
+				}
 			}
 			credentials.ApplyAccountID(accountID, attrs)
-			credentials.ApplyWeight(entry.Weight, attrs)
-			if key != "" {
-				attrs["api_key"] = key
+			if modelsHash != "" {
+				attrs["models_hash"] = modelsHash
 			}
-			if hash := diff.ComputeOpenAICompatModelsHash(compat.Models); hash != "" {
-				attrs["models_hash"] = hash
-			}
-			addConfigHeadersToAttrs(compat.Headers, attrs)
+			addConfigHeadersToAttrs(group.headers, attrs)
 			a := &coreauth.Auth{
 				ID:                  id,
 				Provider:            internalProviderKey,
-				Label:               compat.Name,
+				Label:               group.name,
 				Prefix:              prefix,
 				Status:              coreauth.StatusActive,
 				ProxyURL:            proxyURL,
@@ -430,63 +492,113 @@ func (s *ConfigSynthesizer) synthesizeOpenAICompat(ctx *SynthesisContext) []Conf
 				Metadata:            metadata,
 				CreatedAt:           now,
 				UpdatedAt:           now,
-				ProxyConnectionPool: authProxyConnectionPool(openAICompatConnectionPool(compat, entry)),
+				ProxyConnectionPool: authProxyConnectionPool(effectivePool),
 			}
 			if len(a.Metadata) == 0 {
 				a.Metadata = nil
 			}
-			out = append(out, ConfigCredential{Auth: a, Family: "openai-compatibility", Index: i, KeyIndex: j})
-			createdEntries++
+			return a
 		}
-		// Fallback: create entry without API key if no APIKeyEntries
-		if createdEntries == 0 {
-			effectivePool := openAICompatConnectionPool(compat, nil)
-			idKind := fmt.Sprintf("openai-compatibility:%s", providerName)
-			idParts := []string{base}
-			if poolID := config.FormatConnectionPoolDedupID(effectivePool); poolID != "" {
-				idParts = append(idParts, poolID)
+
+		if len(group.entries) > 0 {
+			for j := range group.entries {
+				out = append(out, ConfigCredential{Auth: buildAuth(&group.entries[j]), Family: group.family, Index: i, KeyIndex: j})
 			}
-			id, token := idGen.Next(idKind, idParts...)
-			attrs := map[string]string{
-				"source":       fmt.Sprintf("config:%s[%s]", providerName, token),
-				"base_url":     base,
-				"compat_name":  compat.Name,
-				"provider_key": internalProviderKey,
-				"config_index": strconv.Itoa(i),
-			}
-			metadata := map[string]any{}
-			if disableCooling != nil {
-				metadata["disable_cooling"] = *disableCooling
-			}
-			addRequestRetryToMetadata(compat.RequestRetry, metadata)
-			addRequestScopedErrorsToMetadata(compat.RequestScopedErrors, metadata)
-			if compat.Priority != 0 {
-				attrs["priority"] = strconv.Itoa(compat.Priority)
-			}
-			credentials.ApplyAccountID(compat.AccountID, attrs)
-			if hash := diff.ComputeOpenAICompatModelsHash(compat.Models); hash != "" {
-				attrs["models_hash"] = hash
-			}
-			addConfigHeadersToAttrs(compat.Headers, attrs)
-			a := &coreauth.Auth{
-				ID:                  id,
-				Provider:            internalProviderKey,
-				Label:               compat.Name,
-				Prefix:              prefix,
-				Status:              coreauth.StatusActive,
-				Attributes:          attrs,
-				Metadata:            metadata,
-				CreatedAt:           now,
-				UpdatedAt:           now,
-				ProxyConnectionPool: authProxyConnectionPool(openAICompatConnectionPool(compat, nil)),
-			}
-			if len(a.Metadata) == 0 {
-				a.Metadata = nil
-			}
-			out = append(out, ConfigCredential{Auth: a, Family: "openai-compatibility", Index: i, KeyIndex: -1})
+			continue
 		}
+		out = append(out, ConfigCredential{Auth: buildAuth(nil), Family: group.family, Index: i, KeyIndex: -1})
 	}
 	return out
+}
+
+// synthesizeOpenAICompat creates Auth entries for OpenAI-compatible providers.
+func (s *ConfigSynthesizer) synthesizeOpenAICompat(ctx *SynthesisContext) []ConfigCredential {
+	compatList := ctx.Config.OpenAICompatibility
+	groups := make([]groupAuthConfig, len(compatList))
+	for i := range compatList {
+		compat := &compatList[i]
+		entries := make([]groupAuthEntry, len(compat.APIKeyEntries))
+		for j := range compat.APIKeyEntries {
+			entry := &compat.APIKeyEntries[j]
+			entries[j] = groupAuthEntry{
+				apiKey:         entry.APIKey,
+				accountID:      entry.AccountID,
+				weight:         entry.Weight,
+				proxyURL:       entry.ProxyURL,
+				connectionPool: entry.ConnectionPool,
+			}
+		}
+		groups[i] = groupAuthConfig{
+			family:              "openai-compatibility",
+			name:                compat.Name,
+			accountID:           compat.AccountID,
+			defaultProviderName: "openai-compatibility",
+			idKindPrefix:        "openai-compatibility",
+			nameAttrKey:         "compat_name",
+			providerKeyFunc:     util.OpenAICompatibleProviderKey,
+			disabled:            compat.Disabled,
+			priority:            compat.Priority,
+			prefix:              compat.Prefix,
+			baseURL:             compat.BaseURL,
+			connectionPool:      compat.ConnectionPool,
+			models:              compat.Models,
+			headers:             compat.Headers,
+			disableCooling:      compat.DisableCooling,
+			requestRetry:        compat.RequestRetry,
+			requestScopedErrors: compat.RequestScopedErrors,
+			entries:             entries,
+		}
+	}
+	return s.synthesizeGroupAuths(ctx, groups)
+}
+
+// synthesizeOpenAIChatResponses creates Auth entries for OpenAI Chat-to-Responses providers.
+func (s *ConfigSynthesizer) synthesizeOpenAIChatResponses(ctx *SynthesisContext) []ConfigCredential {
+	list := ctx.Config.OpenAIChatResponses
+	groups := make([]groupAuthConfig, len(list))
+	for i := range list {
+		group := &list[i]
+		entries := make([]groupAuthEntry, len(group.APIKeyEntries))
+		for j := range group.APIKeyEntries {
+			entry := &group.APIKeyEntries[j]
+			resolvedWS := group.Websockets
+			if entry.Websockets != nil {
+				resolvedWS = *entry.Websockets
+			}
+			entries[j] = groupAuthEntry{
+				apiKey:         entry.APIKey,
+				weight:         entry.Weight,
+				proxyURL:       entry.ProxyURL,
+				connectionPool: entry.ConnectionPool,
+				extraAttrs: map[string]string{
+					"websockets": strconv.FormatBool(resolvedWS),
+				},
+			}
+		}
+		groups[i] = groupAuthConfig{
+			family:              constant.OpenAIChatResponses,
+			name:                group.Name,
+			defaultProviderName: constant.OpenAIChatResponses,
+			idKindPrefix:        constant.OpenAIChatResponses,
+			nameAttrKey:         "responses_name",
+			providerKeyFunc:     util.OpenAIChatResponsesProviderKey,
+			disabled:            group.Disabled,
+			priority:            group.Priority,
+			prefix:              group.Prefix,
+			baseURL:             group.BaseURL,
+			connectionPool:      group.ConnectionPool,
+			models:              group.Models,
+			headers:             group.Headers,
+			disableCooling:      group.DisableCooling,
+			requestRetry:        group.RequestRetry,
+			requestScopedErrors: group.RequestScopedErrors,
+			entries:             entries,
+			fallbackExtraAttrs: map[string]string{
+				"websockets": strconv.FormatBool(group.Websockets),
+			},
+		}
+	}
+	return s.synthesizeGroupAuths(ctx, groups)
 }
 
 // synthesizeVertexCompat creates Auth entries for Vertex-compatible providers.

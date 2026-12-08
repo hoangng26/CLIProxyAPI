@@ -62,6 +62,8 @@ type OpenAICompatibility = internalconfig.OpenAICompatibility
 type OpenAICompatibilityAPIKey = internalconfig.OpenAICompatibilityAPIKey
 type OpenAICompatibilityModel = internalconfig.OpenAICompatibilityModel
 type LiteLLMProvider = internalconfig.LiteLLMProvider
+type OpenAIChatResponses = internalconfig.OpenAIChatResponses
+type OpenAIChatResponsesAPIKey = internalconfig.OpenAIChatResponsesAPIKey
 
 type TLS = internalconfig.TLSConfig
 

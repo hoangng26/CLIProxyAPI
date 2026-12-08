@@ -77,6 +77,9 @@ type APIKeyClientResult struct {
 
 	// OpenAICompatCount is the number of OpenAI compatibility API keys loaded
 	OpenAICompatCount int
+
+	// OpenAIChatResponsesCount is the number of OpenAI Chat-to-Responses API keys loaded
+	OpenAIChatResponsesCount int
 }
 
 // WatcherFactory creates a watcher for configuration and token changes.
