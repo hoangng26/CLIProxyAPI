@@ -739,6 +739,8 @@ func (a *Auth) indexSeed() string {
 	apiPrefix := ""
 	if apiKey != "" {
 		switch {
+		case isLiteLLMAuth(a):
+			apiPrefix = "litellm"
 		case compatName != "" || strings.EqualFold(provider, "openai-compatibility"):
 			apiPrefix = "openai-compatibility"
 		case strings.EqualFold(provider, "gemini"):

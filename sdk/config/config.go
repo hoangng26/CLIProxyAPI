@@ -47,6 +47,7 @@ type VertexCompatModel = internalconfig.VertexCompatModel
 type OpenAICompatibility = internalconfig.OpenAICompatibility
 type OpenAICompatibilityAPIKey = internalconfig.OpenAICompatibilityAPIKey
 type OpenAICompatibilityModel = internalconfig.OpenAICompatibilityModel
+type LiteLLMProvider = internalconfig.LiteLLMProvider
 
 type TLS = internalconfig.TLSConfig
 
