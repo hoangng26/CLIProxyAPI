@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -56,7 +57,7 @@ func isAPIKeyAuth(auth *Auth) bool {
 }
 
 func isConfiguredOpenAICompatAuth(auth *Auth) bool {
-	if !isConfiguredModelRoutingAuth(auth) {
+	if !isConfiguredModelRoutingAuth(auth) || isLiteLLMAuth(auth) {
 		return false
 	}
 	if strings.EqualFold(strings.TrimSpace(auth.Provider), "openai-compatibility") {
@@ -657,6 +658,12 @@ func configuredModelAliasEntries(cfg *internalconfig.Config, auth *Auth) []model
 		CommandCode:  KeyModelSource(cfg.CommandCodeKey, codex),
 		Vertex:       KeyModelSource(cfg.VertexCompatAPIKey, func(k *internalconfig.VertexCompatKey) []internalconfig.VertexCompatModel { return k.Models }),
 		Compatibility: func(a *Auth, key, name string) []ModelAliasEntry {
+			if isLiteLLMAuth(a) {
+				if entry := resolveLiteLLMConfigForAuth(cfg, a, key, name); entry != nil {
+					return ModelAliasEntries(entry.Models)
+				}
+				return nil
+			}
 			if entry := ResolveOpenAICompatConfig(cfg.OpenAICompatibility, a, key, name); entry != nil {
 				return ModelAliasEntries(entry.Models)
 			}
@@ -822,7 +829,11 @@ func (m *Manager) rebuildAPIKeyModelAliasLocked(cfg *internalconfig.Config) {
 				providerKey = strings.TrimSpace(auth.Attributes["provider_key"])
 				compatName = strings.TrimSpace(auth.Attributes["compat_name"])
 			}
-			if compatName != "" || strings.EqualFold(strings.TrimSpace(auth.Provider), "openai-compatibility") {
+			if isLiteLLMAuth(auth) {
+				if entry := resolveLiteLLMConfigForAuth(cfg, auth, providerKey, compatName); entry != nil {
+					compileAPIKeyModelAliasForModels(byAlias, entry.Models)
+				}
+			} else if compatName != "" || strings.EqualFold(strings.TrimSpace(auth.Provider), "openai-compatibility") {
 				if entry := resolveOpenAICompatConfigForAuth(cfg, auth, providerKey, compatName); entry != nil {
 					compileAPIKeyModelAliasForModels(byAlias, entry.Models)
 				}
@@ -982,6 +993,58 @@ func resolveCommandCodeAPIKeyConfig(cfg *internalconfig.Config, auth *Auth) *int
 		return nil
 	}
 	return ResolveAPIKeyConfig(cfg.CommandCodeKey, auth)
+}
+
+func isLiteLLMAuth(auth *Auth) bool {
+	if auth == nil {
+		return false
+	}
+	p := strings.ToLower(strings.TrimSpace(auth.Provider))
+	if p == "litellm" || strings.HasPrefix(p, "litellm-") {
+		return true
+	}
+	if len(auth.Attributes) > 0 {
+		pk := strings.ToLower(strings.TrimSpace(auth.Attributes["provider_key"]))
+		if pk == "litellm" || strings.HasPrefix(pk, "litellm-") {
+			return true
+		}
+	}
+	return false
+}
+
+func resolveLiteLLMConfigForAuth(cfg *internalconfig.Config, auth *Auth, providerKey, compatName string) *internalconfig.LiteLLMProvider {
+	if cfg == nil {
+		return nil
+	}
+	if auth != nil && auth.AuthSourceKind() == AuthSourceConfig && auth.Attributes != nil {
+		if index, errIndex := strconv.Atoi(strings.TrimSpace(auth.Attributes[AttributeConfigIndex])); errIndex == nil && index >= 0 && index < len(cfg.LiteLLM) && !cfg.LiteLLM[index].Disabled {
+			return &cfg.LiteLLM[index]
+		}
+	}
+	candidates := make([]string, 0, 3)
+	if v := strings.TrimSpace(compatName); v != "" {
+		candidates = append(candidates, v)
+	}
+	if v := strings.TrimSpace(providerKey); v != "" {
+		candidates = append(candidates, v)
+	}
+	if auth != nil {
+		if v := strings.TrimSpace(auth.Provider); v != "" {
+			candidates = append(candidates, v)
+		}
+	}
+	for i := range cfg.LiteLLM {
+		group := &cfg.LiteLLM[i]
+		if group.Disabled {
+			continue
+		}
+		for _, candidate := range candidates {
+			if candidate != "" && (strings.EqualFold(strings.TrimSpace(candidate), group.Name) || strings.EqualFold(strings.TrimSpace(candidate), util.LiteLLMProviderKey(group.Name))) {
+				return group
+			}
+		}
+	}
+	return nil
 }
 
 type apiKeyModelAliasTable map[string]map[string]string

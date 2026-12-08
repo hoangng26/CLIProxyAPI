@@ -259,7 +259,7 @@ func (sources ModelAliasSources) ForAuth(auth *Auth) []ModelAliasEntry {
 		lookup = sources.CommandCode
 	default:
 		name := strings.TrimSpace(auth.Attributes["compat_name"])
-		if sources.Compatibility != nil && (name != "" || provider == "openai-compatibility") {
+		if sources.Compatibility != nil && (name != "" || provider == "openai-compatibility" || provider == "litellm" || strings.HasPrefix(provider, "litellm-")) {
 			return sources.Compatibility(auth, strings.TrimSpace(auth.Attributes["provider_key"]), name)
 		}
 	}

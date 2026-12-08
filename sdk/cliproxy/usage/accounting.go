@@ -344,7 +344,8 @@ func tokenAccountingSemanticsFor(provider, executorType string) tokenAccountingS
 	if value == "" || value == "unknown" || value == "unknown unknown" {
 		return tokenAccountingSemanticsUnknown
 	}
-	if normalizedExecutor == "openaicompatexecutor" || normalizedProvider == "openai-compatibility" || strings.HasPrefix(normalizedProvider, "openai-compatible-") {
+	if normalizedExecutor == "openaicompatexecutor" || normalizedProvider == "openai-compatibility" || strings.HasPrefix(normalizedProvider, "openai-compatible-") ||
+		normalizedExecutor == "litellmexecutor" || normalizedProvider == "litellm" || strings.HasPrefix(normalizedProvider, "litellm-") {
 		return tokenAccountingSemanticsSubset
 	}
 	if strings.Contains(value, "claude") || strings.Contains(value, "anthropic") {

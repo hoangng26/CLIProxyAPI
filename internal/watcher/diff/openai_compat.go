@@ -10,6 +10,32 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 )
 
+// DiffLiteLLM produces human-readable change descriptions for LiteLLM providers.
+func DiffLiteLLM(oldList, newList []config.LiteLLMProvider) []string {
+	toCompat := func(list []config.LiteLLMProvider) []config.OpenAICompatibility {
+		out := make([]config.OpenAICompatibility, len(list))
+		for i := range list {
+			item := list[i]
+			out[i] = config.OpenAICompatibility{
+				Name:                item.Name,
+				Priority:            item.Priority,
+				Disabled:            item.Disabled,
+				Prefix:              item.Prefix,
+				BaseURL:             item.BaseURL,
+				APIKeyEntries:       item.APIKeyEntries,
+				ConnectionPool:      item.ConnectionPool,
+				Models:              item.Models,
+				Headers:             item.Headers,
+				DisableCooling:      item.DisableCooling,
+				RequestRetry:        item.RequestRetry,
+				RequestScopedErrors: item.RequestScopedErrors,
+			}
+		}
+		return out
+	}
+	return DiffOpenAICompatibility(toCompat(oldList), toCompat(newList))
+}
+
 // DiffOpenAICompatibility produces human-readable change descriptions.
 func DiffOpenAICompatibility(oldList, newList []config.OpenAICompatibility) []string {
 	changes := make([]string, 0)
