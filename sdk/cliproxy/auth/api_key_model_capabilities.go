@@ -426,7 +426,11 @@ func compileAPIKeyModelCapabilitiesForAuth(cfg *internalconfig.Config, auth *Aut
 			providerKey = strings.TrimSpace(auth.Attributes["provider_key"])
 			compatName = strings.TrimSpace(auth.Attributes["compat_name"])
 		}
-		if entry := resolveOpenAICompatConfigForAuth(cfg, auth, providerKey, compatName); entry != nil {
+		if isLiteLLMAuth(auth) {
+			if entry := resolveLiteLLMConfigForAuth(cfg, auth, providerKey, compatName); entry != nil {
+				compileConfiguredModelCapabilities(out, entry.Models, "litellm")
+			}
+		} else if entry := resolveOpenAICompatConfigForAuth(cfg, auth, providerKey, compatName); entry != nil {
 			compileOpenAICompatibleModelCapabilities(out, entry.Models)
 		}
 	}

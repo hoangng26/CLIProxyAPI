@@ -374,6 +374,10 @@ func (s *Service) registerExecutorForAuth(a *coreauth.Auth, forceReplace bool) {
 	if a.Disabled {
 		return
 	}
+	if liteLLMProviderKey, _, isLiteLLM := liteLLMInfoFromAuth(a); isLiteLLM {
+		s.registerLiteLLMProviderExecutor(liteLLMProviderKey, cfg, forceReplace)
+		return
+	}
 	if compatProviderKey, _, isCompat := openAICompatInfoFromAuth(a); isCompat {
 		if compatProviderKey == "" {
 			compatProviderKey = strings.ToLower(strings.TrimSpace(a.Provider))
@@ -448,6 +452,21 @@ func (s *Service) registerExecutorForAuth(a *coreauth.Auth, forceReplace bool) {
 		// OAuth refresh to the plugin AuthProvider when one is registered.
 		s.registerOpenAICompatProviderExecutor(providerKey, a, cfg, forceReplace, true)
 	}
+}
+
+func (s *Service) registerLiteLLMProviderExecutor(providerKey string, cfg *config.Config, forceReplace bool) {
+	if s == nil || s.coreManager == nil {
+		return
+	}
+	providerKey = util.LiteLLMProviderKey(providerKey)
+	if !forceReplace {
+		if existing, hasExecutor := s.coreManager.Executor(providerKey); hasExecutor && existing != nil {
+			if _, owned := s.ownedExecutor(providerKey); owned {
+				return
+			}
+		}
+	}
+	s.registerExecutor(executor.NewLiteLLMExecutor(providerKey, cfg))
 }
 
 // registerOpenAICompatProviderExecutor binds a native OpenAI-compat executor, optionally

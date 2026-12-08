@@ -986,7 +986,11 @@ func (m *Manager) applyAPIKeyModelAliasWithRouting(routing *apiKeyModelRoutingSn
 	case "commandcode":
 		upstreamModel = resolveUpstreamModelForCommandCodeAPIKey(cfg, auth, requestedModel)
 	default:
-		upstreamModel = resolveUpstreamModelForOpenAICompatAPIKey(cfg, auth, requestedModel)
+		if isLiteLLMAuth(auth) {
+			upstreamModel = resolveUpstreamModelForLiteLLM(cfg, auth, requestedModel)
+		} else {
+			upstreamModel = resolveUpstreamModelForOpenAICompatAPIKey(cfg, auth, requestedModel)
+		}
 	}
 
 	// Return upstream model if found, otherwise return requested model.
@@ -1164,6 +1168,72 @@ func resolveUpstreamModelForMetaAPIKey(cfg *internalconfig.Config, auth *Auth, r
 
 func resolveUpstreamModelForCommandCodeAPIKey(cfg *internalconfig.Config, auth *Auth, requestedModel string) string {
 	entry := resolveCommandCodeAPIKeyConfig(cfg, auth)
+	if entry == nil {
+		return ""
+	}
+	return resolveModelAliasFromConfigModels(requestedModel, asModelAliasEntries(entry.Models))
+}
+
+func isLiteLLMAuth(auth *Auth) bool {
+	if auth == nil {
+		return false
+	}
+	p := strings.ToLower(strings.TrimSpace(auth.Provider))
+	if p == "litellm" || strings.HasPrefix(p, "litellm-") {
+		return true
+	}
+	if len(auth.Attributes) > 0 {
+		pk := strings.ToLower(strings.TrimSpace(auth.Attributes["provider_key"]))
+		if pk == "litellm" || strings.HasPrefix(pk, "litellm-") {
+			return true
+		}
+	}
+	return false
+}
+
+func resolveLiteLLMConfigForAuth(cfg *internalconfig.Config, auth *Auth, providerKey, compatName string) *internalconfig.LiteLLMProvider {
+	if cfg == nil {
+		return nil
+	}
+	if auth != nil && auth.AuthSourceKind() == AuthSourceConfig && auth.Attributes != nil {
+		if index, errIndex := strconv.Atoi(strings.TrimSpace(auth.Attributes[AttributeConfigIndex])); errIndex == nil && index >= 0 && index < len(cfg.LiteLLM) && !cfg.LiteLLM[index].Disabled {
+			return &cfg.LiteLLM[index]
+		}
+	}
+	candidates := make([]string, 0, 3)
+	if v := strings.TrimSpace(compatName); v != "" {
+		candidates = append(candidates, v)
+	}
+	if v := strings.TrimSpace(providerKey); v != "" {
+		candidates = append(candidates, v)
+	}
+	if auth != nil {
+		if v := strings.TrimSpace(auth.Provider); v != "" {
+			candidates = append(candidates, v)
+		}
+	}
+	for i := range cfg.LiteLLM {
+		group := &cfg.LiteLLM[i]
+		if group.Disabled {
+			continue
+		}
+		for _, candidate := range candidates {
+			if candidate != "" && (strings.EqualFold(strings.TrimSpace(candidate), group.Name) || strings.EqualFold(strings.TrimSpace(candidate), util.LiteLLMProviderKey(group.Name))) {
+				return group
+			}
+		}
+	}
+	return nil
+}
+
+func resolveUpstreamModelForLiteLLM(cfg *internalconfig.Config, auth *Auth, requestedModel string) string {
+	providerKey := ""
+	compatName := ""
+	if auth != nil && len(auth.Attributes) > 0 {
+		providerKey = strings.TrimSpace(auth.Attributes["provider_key"])
+		compatName = strings.TrimSpace(auth.Attributes["compat_name"])
+	}
+	entry := resolveLiteLLMConfigForAuth(cfg, auth, providerKey, compatName)
 	if entry == nil {
 		return ""
 	}
