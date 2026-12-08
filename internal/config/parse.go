@@ -162,6 +162,9 @@ func validateStartupConfig(data []byte, optional bool) (*startupConfig, error) {
 	if errResolvePluginsDir := cfg.ResolvePluginsDir(); errResolvePluginsDir != nil && cfg.Plugins.Enabled {
 		return nil, errResolvePluginsDir
 	}
+	if errValidateLiteLLM := cfg.ValidateLiteLLMProviders(); errValidateLiteLLM != nil {
+		return nil, errValidateLiteLLM
+	}
 
 	return &startupConfig{cfg: &cfg, docs: docs}, nil
 }
@@ -181,6 +184,7 @@ func (cfg *Config) sanitizeStartupConfig() {
 	cfg.SanitizeAntigravity()
 	cfg.SanitizeDevin()
 	cfg.SanitizeOpenAICompatibility()
+	cfg.SanitizeLiteLLM()
 	cfg.OAuthExcludedModels = NormalizeOAuthExcludedModels(cfg.OAuthExcludedModels)
 	cfg.SanitizeOAuthModelAlias()
 	cfg.SanitizeOAuthSettings()
