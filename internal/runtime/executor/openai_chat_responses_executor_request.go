@@ -77,6 +77,7 @@ func (e *OpenAIChatResponsesExecutor) prepareRequestDocWithTransform(
 		return nil, errNormalizePatch
 	}
 	helps.RewriteCodexMultiAgentV2InputDoc(doc, ctx, opts.Headers, e.cfg)
+	helps.PromoteResponsesAdditionalToolsDoc(doc)
 
 	group := e.resolveGroupConfig(auth, req)
 	if errCache := e.applyPromptCacheKeyDoc(ctx, group, from, baseModel, req, opts, doc); errCache != nil {

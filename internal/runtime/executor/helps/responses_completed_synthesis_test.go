@@ -275,3 +275,42 @@ func TestHasMeaningfulCodexOutputDelta_RefusalDelta(t *testing.T) {
 		t.Fatal("expected whitespace-only refusal delta not to count as meaningful output delta")
 	}
 }
+
+func TestResponsesStreamOutputTracker_SkipsAlreadyStreamedContentOnKeyMismatch(t *testing.T) {
+	t.Run("mismatched_item_id", func(t *testing.T) {
+		var tracker ResponsesStreamOutputTracker
+		tracker.Observe("response.output_text.delta", []byte(`{"type":"response.output_text.delta","item_id":"msg_streamed","output_index":0,"delta":"Hello "}`))
+		tracker.Observe("response.output_text.delta", []byte(`{"type":"response.output_text.delta","item_id":"msg_streamed","output_index":0,"delta":"world"}`))
+
+		completed := []byte(`{"type":"response.completed","response":{"id":"resp_1","output":[{"id":"msg_completed","type":"message","content":[{"type":"output_text","text":"Hello world"}]}]}}`)
+		synth, _ := tracker.SynthesizeMissingOutputEvents(completed)
+		if len(synth) != 0 {
+			t.Fatalf("expected no synthesis when message text was already streamed under a different item_id, got %d: %q", len(synth), synth)
+		}
+	})
+
+	t.Run("shifted_output_index_after_reasoning", func(t *testing.T) {
+		var tracker ResponsesStreamOutputTracker
+		tracker.Observe("response.output_text.delta", []byte(`{"type":"response.output_text.delta","output_index":0,"delta":"Final answer"}`))
+
+		completed := []byte(`{"type":"response.completed","response":{"id":"resp_1","output":[{"id":"rs_1","type":"reasoning","summary":[]},{"id":"msg_1","type":"message","content":[{"type":"output_text","text":"Final answer"}]}]}}`)
+		synth, _ := tracker.SynthesizeMissingOutputEvents(completed)
+		if len(synth) != 0 {
+			t.Fatalf("expected no synthesis when message text was already streamed at output_index 0, got %d: %q", len(synth), synth)
+		}
+	})
+
+	t.Run("still_synthesizes_unstreamed_refusal_after_streamed_text", func(t *testing.T) {
+		var tracker ResponsesStreamOutputTracker
+		tracker.Observe("response.output_text.delta", []byte(`{"type":"response.output_text.delta","item_id":"msg_streamed","output_index":0,"delta":"Partial text"}`))
+
+		completed := []byte(`{"type":"response.completed","response":{"id":"resp_1","output":[{"id":"msg_completed","type":"message","content":[{"type":"output_text","text":"Partial text"}]},{"id":"msg_refusal","type":"message","content":[{"type":"refusal","refusal":"Blocked."}]}]}}`)
+		synth, _ := tracker.SynthesizeMissingOutputEvents(completed)
+		if len(synth) != 6 {
+			t.Fatalf("expected 6 synthesized events only for unstreamed refusal, got %d: %q", len(synth), synth)
+		}
+		if gotID := ojson.GetBytesNoCopy(synth[0], "item.id").String(); gotID != "msg_refusal" {
+			t.Fatalf("synthesized item.id = %q, want msg_refusal", gotID)
+		}
+	})
+}

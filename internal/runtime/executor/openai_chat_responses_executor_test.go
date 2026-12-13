@@ -903,3 +903,161 @@ func TestOpenAIChatResponsesExecutor_StreamPublishesUsageWhenOmitted(t *testing.
 		t.Fatal("timed out waiting for EnsurePublished usage record when upstream omitted usage")
 	}
 }
+
+func TestOpenAIChatResponsesExecutor_PromotesDiscoveredClaudeDeferredToolsToTopLevel(t *testing.T) {
+	claudePayload := []byte(`{
+		"model": "gpt-5",
+		"max_tokens": 256,
+		"tools": [
+			{
+				"name": "ToolSearch",
+				"description": "Search deferred tools",
+				"input_schema": {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}
+			},
+			{
+				"name": "mcp__tablepro__list_connections",
+				"description": "List TablePro connections",
+				"defer_loading": true,
+				"input_schema": {"type": "object", "properties": {}}
+			},
+			{
+				"name": "mcp__tablepro__unused_tool",
+				"description": "Unused deferred tool",
+				"defer_loading": true,
+				"input_schema": {"type": "object", "properties": {}}
+			}
+		],
+		"messages": [
+			{"role": "user", "content": "List TablePro connections"},
+			{
+				"role": "assistant",
+				"content": [
+					{"type": "tool_use", "id": "call_ts_1", "name": "ToolSearch", "input": {"query": "select:mcp__tablepro__list_connections"}}
+				]
+			},
+			{
+				"role": "user",
+				"content": [
+					{
+						"type": "tool_result",
+						"tool_use_id": "call_ts_1",
+						"content": [{"type": "tool_reference", "tool_name": "mcp__tablepro__list_connections"}]
+					}
+				]
+			}
+		]
+	}`)
+
+	var capturedBody []byte
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rawBody, errRead := io.ReadAll(r.Body)
+		if errRead != nil {
+			http.Error(w, errRead.Error(), http.StatusBadRequest)
+			return
+		}
+		capturedBody = rawBody
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"id":"resp_tools","object":"response","status":"completed","model":"gpt-5","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}]}`)
+	}))
+	defer server.Close()
+
+	exec := NewOpenAIChatResponsesExecutor("openai-chat-responses-tools", &config.Config{})
+	auth := &cliproxyauth.Auth{
+		ID:       "auth-tools",
+		Provider: "openai-chat-responses-tools",
+		Attributes: map[string]string{
+			"base_url": server.URL,
+			"api_key":  "sk-tools",
+		},
+	}
+
+	_, err := exec.Execute(context.Background(), auth, cliproxyexecutor.Request{
+		Model:   "gpt-5",
+		Payload: claudePayload,
+	}, cliproxyexecutor.Options{
+		SourceFormat:   sdktranslator.FormatClaude,
+		ResponseFormat: sdktranslator.FormatClaude,
+	})
+	if err != nil {
+		t.Fatalf("Execute() error = %v", err)
+	}
+
+	assertPromotedBody := func(label string, body []byte) {
+		t.Helper()
+		ojson.GetBytes(body, "input").ForEach(func(_, item ojson.Result) bool {
+			if item.Get("type").String() == "additional_tools" {
+				t.Fatalf("%s: unexpected additional_tools item left in input[]: %s", label, string(body))
+			}
+			return true
+		})
+
+		toolNames := make(map[string]ojson.Result)
+		ojson.GetBytes(body, "tools").ForEach(func(_, tool ojson.Result) bool {
+			toolNames[tool.Get("name").String()] = tool
+			return true
+		})
+		if _, ok := toolNames["ToolSearch"]; !ok {
+			t.Fatalf("%s: missing ToolSearch in top-level tools[]: %s", label, string(body))
+		}
+		discovered, ok := toolNames["mcp__tablepro__list_connections"]
+		if !ok {
+			t.Fatalf("%s: discovered tool mcp__tablepro__list_connections was not promoted to top-level tools[]: %s", label, string(body))
+		}
+		if discovered.Get("defer_loading").Exists() {
+			t.Fatalf("%s: promoted tool must not retain defer_loading: %s", label, discovered.Raw)
+		}
+		if _, ok := toolNames["mcp__tablepro__unused_tool"]; ok {
+			t.Fatalf("%s: unreferenced deferred tool should remain withheld from tools[]: %s", label, string(body))
+		}
+	}
+
+	assertPromotedBody("http", capturedBody)
+
+	wsExec := NewOpenAIChatResponsesWebsocketsExecutor("openai-chat-responses-tools", &config.Config{})
+	wsPrepared, errWS := wsExec.prepareWebsocketRequestDoc(context.Background(), auth, cliproxyexecutor.Request{
+		Model:   "gpt-5",
+		Payload: claudePayload,
+	}, cliproxyexecutor.Options{
+		SourceFormat:   sdktranslator.FormatClaude,
+		ResponseFormat: sdktranslator.FormatClaude,
+		Stream:         true,
+	})
+	if errWS != nil {
+		t.Fatalf("prepareWebsocketRequestDoc() error = %v", errWS)
+	}
+	assertPromotedBody("websocket", wsPrepared.body)
+
+	// Verify Responses passthrough also promotes additional_tools with top-level tools winning on duplicates.
+	passthroughPrepared, errPT := exec.prepareRequestDoc(context.Background(), auth, cliproxyexecutor.Request{
+		Model: "gpt-5",
+		Payload: []byte(`{
+			"model": "gpt-5",
+			"tools": [{"type": "function", "name": "lookup", "description": "top-level"}],
+			"input": [
+				{"type": "additional_tools", "role": "developer", "tools": [
+					{"type": "function", "name": "lookup", "description": "duplicate"},
+					{"type": "function", "name": "extra_tool", "description": "promoted"}
+				]},
+				{"type": "message", "role": "user", "content": "hi"}
+			]
+		}`),
+	}, cliproxyexecutor.Options{
+		SourceFormat:   sdktranslator.FormatOpenAIResponse,
+		ResponseFormat: sdktranslator.FormatOpenAIResponse,
+	}, false)
+	if errPT != nil {
+		t.Fatalf("prepareRequestDoc(passthrough) error = %v", errPT)
+	}
+	if ojson.GetBytes(passthroughPrepared.body, `input.#(type=="additional_tools")`).Exists() {
+		t.Fatalf("passthrough: unexpected additional_tools left in input: %s", string(passthroughPrepared.body))
+	}
+	if desc := ojson.GetBytes(passthroughPrepared.body, `tools.#(name=="lookup").description`).String(); desc != "top-level" {
+		t.Fatalf("passthrough: lookup description = %q, want top-level", desc)
+	}
+	if count := len(ojson.GetBytes(passthroughPrepared.body, `tools.#(name=="lookup")#`).Array()); count != 1 {
+		t.Fatalf("passthrough: lookup count = %d, want 1", count)
+	}
+	if !ojson.GetBytes(passthroughPrepared.body, `tools.#(name=="extra_tool")`).Exists() {
+		t.Fatalf("passthrough: missing promoted extra_tool: %s", string(passthroughPrepared.body))
+	}
+}
