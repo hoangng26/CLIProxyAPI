@@ -31,8 +31,33 @@ type ResponsesStreamOutputTracker struct {
 	addedPartIndices         map[responsesPartIdxKey]bool
 	addedPartFallbackIndices map[responsesPartIdxKey]bool
 	sawUnkeyedOutput         bool
+	streamedMessageText      strings.Builder
 	maxSeq                   int64
 	hasSeq                   bool
+}
+
+func extractResponsesMessagePartValue(part ojson.Result) (string, bool) {
+	switch part.Get("type").String() {
+	case "output_text":
+		return part.Get("text").String(), true
+	case "refusal":
+		if value := part.Get("refusal").String(); value != "" {
+			return value, true
+		}
+		return part.Get("text").String(), true
+	default:
+		return "", false
+	}
+}
+
+func extractResponsesMessageText(item ojson.Result) string {
+	var b strings.Builder
+	for _, part := range item.Get("content").Array() {
+		if value, ok := extractResponsesMessagePartValue(part); ok && value != "" {
+			b.WriteString(value)
+		}
+	}
+	return b.String()
 }
 
 func (t *ResponsesStreamOutputTracker) nextSeq() int64 {
@@ -134,18 +159,24 @@ func (t *ResponsesStreamOutputTracker) Observe(eventType string, eventData []byt
 			t.addedPartIndices[responsesPartIdxKey{outputIndex: idx, contentIndex: ci}] = true
 		}
 	case "response.output_item.done":
-		if root.Get("item.type").String() != "message" {
+		item := root.Get("item")
+		if item.Get("type").String() != "message" {
 			return
 		}
-		itemID := root.Get("item.id").String()
+		if itemText := extractResponsesMessageText(item); itemText != "" && !strings.Contains(t.streamedMessageText.String(), itemText) {
+			t.streamedMessageText.WriteString(itemText)
+		}
+		itemID := item.Get("id").String()
 		if !markTrackerKey(&t.seenIDs, &t.seenIndices, &t.seenFallbackIndices, itemID, hasIdx, idx) {
 			t.sawUnkeyedOutput = true
 		}
 	case "response.output_text.delta",
 		"response.refusal.delta":
-		if root.Get("delta").String() == "" {
+		delta := root.Get("delta").String()
+		if delta == "" {
 			return
 		}
+		t.streamedMessageText.WriteString(delta)
 		itemID := root.Get("item_id").String()
 		if !markTrackerKey(&t.seenIDs, &t.seenIndices, &t.seenFallbackIndices, itemID, hasIdx, idx) {
 			t.sawUnkeyedOutput = true
@@ -173,6 +204,9 @@ func (t *ResponsesStreamOutputTracker) SynthesizeMissingOutputEvents(eventData [
 		idx := int64(i)
 		itemID := item.Get("id").String()
 		if t.sawUnkeyedOutput || matchesTrackerKey(t.seenIDs, t.seenIndices, t.seenFallbackIndices, itemID, idx) {
+			continue
+		}
+		if itemText := extractResponsesMessageText(item); itemText != "" && t.streamedMessageText.Len() > 0 && strings.Contains(t.streamedMessageText.String(), itemText) {
 			continue
 		}
 		alreadyAdded := matchesTrackerKey(t.addedIDs, t.addedIndices, t.addedFallbackIndices, itemID, idx)
@@ -210,15 +244,7 @@ func (t *ResponsesStreamOutputTracker) SynthesizeMissingOutputEvents(eventData [
 				synthesized = append(synthesized, partAdded.Bytes())
 			}
 
-			var value string
-			if partType == "refusal" {
-				value = part.Get("refusal").String()
-				if value == "" {
-					value = part.Get("text").String()
-				}
-			} else {
-				value = part.Get("text").String()
-			}
+			value, _ := extractResponsesMessagePartValue(part)
 
 			deltaType, doneType, doneField := "response.output_text.delta", "response.output_text.done", "text"
 			if partType == "refusal" {
