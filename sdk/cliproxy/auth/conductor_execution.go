@@ -26,6 +26,7 @@ import (
 	"github.com/MoeForge/moego/ojson"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/auth/copilot"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/codexvideo"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/constant"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/logging"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/thinking"
@@ -4431,6 +4432,15 @@ func executorKeyFromAuth(auth *Auth) string {
 	if auth == nil {
 		return ""
 	}
+	if isLiteLLMAuth(auth) {
+		return namedGroupProviderKey(auth, "compat_name", util.LiteLLMProviderKey)
+	}
+	provider := strings.ToLower(strings.TrimSpace(auth.Provider))
+	if (auth.Attributes != nil && strings.TrimSpace(auth.Attributes["responses_name"]) != "") ||
+		provider == constant.OpenAIChatResponses ||
+		strings.HasPrefix(provider, constant.OpenAIChatResponses+"-") {
+		return openAIChatResponsesProviderKey(auth)
+	}
 	if auth.Attributes != nil {
 		providerKey := strings.TrimSpace(auth.Attributes["provider_key"])
 		compatName := strings.TrimSpace(auth.Attributes["compat_name"])
@@ -4448,7 +4458,6 @@ func executorKeyFromAuth(auth *Auth) string {
 		}
 		return util.OpenAICompatibleProviderKey(providerKey)
 	}
-	provider := strings.ToLower(strings.TrimSpace(auth.Provider))
 	switch provider {
 	case "kimi.com":
 		return "kimi"
