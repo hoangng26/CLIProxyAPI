@@ -211,6 +211,9 @@ func (h *Handler) APICall(c *gin.Context) {
 	if hostOverride != "" {
 		req.Host = hostOverride
 	}
+	if isV8 && isCommandCodeAPICallTarget(auth, req.URL) {
+		executor.ApplyCommandCodeDefaultHeaders(req, auth, []byte(body.Data))
+	}
 	httpClient := &http.Client{
 		Timeout: defaultAPICallTimeout,
 	}
@@ -273,6 +276,17 @@ func tokenValueForAuth(auth *coreauth.Auth) string {
 		}
 	}
 	return ""
+}
+
+func isCommandCodeAPICallTarget(auth *coreauth.Auth, targetURL *url.URL) bool {
+	if targetURL == nil {
+		return false
+	}
+	if auth != nil && strings.EqualFold(strings.TrimSpace(auth.Provider), "commandcode") {
+		return true
+	}
+	host := strings.ToLower(strings.TrimSpace(targetURL.Hostname()))
+	return host == "api.commandcode.ai"
 }
 
 // resolveTokenForAuth preserves frozen /v0/management legacy Consumer refresh behavior.

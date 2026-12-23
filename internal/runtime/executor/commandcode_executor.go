@@ -103,6 +103,36 @@ func applyCommandCodeFixedHeaders(r *http.Request, auth *cliproxyauth.Auth, body
 	}
 }
 
+// ApplyCommandCodeDefaultHeaders fills missing CommandCode CLI identity headers on r
+// without overwriting headers explicitly supplied by the caller.
+func ApplyCommandCodeDefaultHeaders(r *http.Request, auth *cliproxyauth.Auth, body []byte) {
+	if r == nil {
+		return
+	}
+	setIfEmpty := func(name, value string) {
+		if value != "" && strings.TrimSpace(r.Header.Get(name)) == "" {
+			r.Header.Set(name, value)
+		}
+	}
+	sessionID := ""
+	if len(body) > 0 {
+		if tid := strings.TrimSpace(util.ParseGJSONBytesNoCopy(body).Get("threadId").String()); tid != "" {
+			sessionID = tid
+		}
+	}
+	if sessionID == "" {
+		sessionID = uuid.NewString()
+	}
+	for k, v := range registry.CommandCodeCLIHeaders() {
+		setIfEmpty(k, v)
+	}
+	setIfEmpty("x-session-id", sessionID)
+	setIfEmpty("x-project-slug", commandCodeProjectSlug(auth, body))
+	if r.URL != nil && strings.HasSuffix(strings.TrimRight(r.URL.Path, "/"), commandCodeGeneratePath) {
+		setIfEmpty("Accept", "text/event-stream")
+	}
+}
+
 func commandCodeProjectSlug(auth *cliproxyauth.Auth, body []byte) string {
 	if auth != nil && auth.Attributes != nil {
 		if v := strings.TrimSpace(auth.Attributes["project_slug"]); v != "" {
