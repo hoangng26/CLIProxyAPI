@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
@@ -18,7 +19,6 @@ import (
 const (
 	commandCodeDefaultBaseURL = "https://api.commandcode.ai"
 	commandCodeGeneratePath   = "/alpha/generate"
-	commandCodeVersionHeader  = "0.25.7"
 )
 
 // CommandCodeExecutor POSTs to CommandCode /alpha/generate and translates NDJSON streams.
@@ -42,7 +42,7 @@ func (e *CommandCodeExecutor) PrepareRequest(req *http.Request, auth *cliproxyau
 	if key := commandCodeAPIKey(auth); key != "" {
 		req.Header.Set("Authorization", "Bearer "+key)
 	}
-	applyCommandCodeFixedHeaders(req)
+	applyCommandCodeFixedHeaders(req, auth, nil)
 	var attrs map[string]string
 	if auth != nil {
 		attrs = auth.Attributes
@@ -81,13 +81,43 @@ func (e *CommandCodeExecutor) Refresh(ctx context.Context, auth *cliproxyauth.Au
 	return auth, nil
 }
 
-func applyCommandCodeFixedHeaders(r *http.Request) {
+func applyCommandCodeFixedHeaders(r *http.Request, auth *cliproxyauth.Auth, body []byte) {
 	if r == nil {
 		return
 	}
-	r.Header.Set("x-session-id", uuid.NewString())
-	r.Header.Set("x-command-code-version", commandCodeVersionHeader)
-	r.Header.Set("x-cli-environment", "cli")
+	sessionID := ""
+	if len(body) > 0 {
+		if tid := strings.TrimSpace(util.ParseGJSONBytesNoCopy(body).Get("threadId").String()); tid != "" {
+			sessionID = tid
+		}
+	}
+	if sessionID == "" {
+		sessionID = uuid.NewString()
+	}
+	for k, v := range registry.CommandCodeCLIHeaders() {
+		r.Header.Set(k, v)
+	}
+	r.Header.Set("x-session-id", sessionID)
+	if slug := commandCodeProjectSlug(auth, body); slug != "" {
+		r.Header.Set("x-project-slug", slug)
+	}
+}
+
+func commandCodeProjectSlug(auth *cliproxyauth.Auth, body []byte) string {
+	if auth != nil && auth.Attributes != nil {
+		if v := strings.TrimSpace(auth.Attributes["project_slug"]); v != "" {
+			return v
+		}
+		if v := strings.TrimSpace(auth.Attributes["working_dir"]); v != "" {
+			return helps.SlugifyCommandCodePath(v)
+		}
+	}
+	if len(body) > 0 {
+		if wd := strings.TrimSpace(util.ParseGJSONBytesNoCopy(body).Get("config.workingDir").String()); wd != "" {
+			return helps.SlugifyCommandCodePath(wd)
+		}
+	}
+	return helps.DefaultCommandCodeProjectSlug()
 }
 
 func commandCodeAPIKey(auth *cliproxyauth.Auth) string {

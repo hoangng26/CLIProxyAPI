@@ -37,6 +37,23 @@ func TestCommandCodeUsageLine(t *testing.T) {
 			t.Fatalf("ParseCommandCodeUsage() = %+v, want Input=12 Output=18 Total=30", got)
 		}
 	})
+
+	t.Run("parses inputTokenDetails cacheReadTokens and cacheWriteTokens", func(t *testing.T) {
+		line := []byte(`{"type":"finish","totalUsage":{"inputTokens":100,"outputTokens":25,"inputTokenDetails":{"cacheReadTokens":60,"cacheWriteTokens":15}}}`)
+		got := ParseCommandCodeUsageLine(line)
+		if got.InputTokens != 100 || got.OutputTokens != 25 || got.TotalTokens != 125 || got.CacheReadTokens != 60 || got.CachedTokens != 60 || got.CacheCreationTokens != 15 {
+			t.Fatalf("ParseCommandCodeUsageLine() = %+v, want cacheRead=60 cacheCreate=15", got)
+		}
+	})
+}
+
+func TestSlugifyCommandCodePath(t *testing.T) {
+	if got := SlugifyCommandCodePath("/home/u/My Project"); got != "home-u-my-project" {
+		t.Fatalf("SlugifyCommandCodePath() = %q, want %q", got, "home-u-my-project")
+	}
+	if got := SlugifyCommandCodePath("/Users/MAC/Workspace/CLIProxyAPI"); got != "users-mac-workspace-cli-proxy-api" {
+		t.Fatalf("SlugifyCommandCodePath() = %q, want %q", got, "users-mac-workspace-cli-proxy-api")
+	}
 }
 
 func TestCommandCodeTerminalEvent(t *testing.T) {

@@ -3,6 +3,7 @@ package chat_completions
 
 import (
 	"errors"
+	"os"
 	"runtime"
 	"strings"
 	"time"
@@ -13,16 +14,31 @@ import (
 )
 
 const (
-	defaultMaxTokens   = 32000
-	defaultTemperature = 0.3
+	// DefaultMaxTokens is the default max_tokens sent to CommandCode /alpha/generate.
+	DefaultMaxTokens = 64000
+	// MaxOutputTokensCap caps max_tokens sent to CommandCode /alpha/generate.
+	MaxOutputTokensCap = 200000
+	// DefaultTemperature is the default temperature sent to CommandCode /alpha/generate.
+	DefaultTemperature = 0.3
 )
+
+// ClampMaxTokens caps maxTokens at MaxOutputTokensCap.
+func ClampMaxTokens(maxTokens int64) int64 {
+	if maxTokens > MaxOutputTokensCap {
+		return MaxOutputTokensCap
+	}
+	return maxTokens
+}
 
 // BuildCommandCodeEnvelopeDoc returns the /alpha/generate skeleton as an *ojson.Doc.
 func BuildCommandCodeEnvelopeDoc(modelName string, stream bool) *ojson.Doc {
-	doc := ojson.NewDoc([]byte(`{"threadId":"","memory":"","config":{},"params":{}}`))
+	doc := ojson.NewDoc([]byte(`{"threadId":"","memory":null,"taste":null,"skills":null,"permissionMode":"standard","config":{},"params":{}}`))
 	_ = doc.Set("threadId", uuid.NewString())
-	_ = doc.Set("memory", "")
-	_ = doc.Set("config.workingDir", "")
+	if wd, err := os.Getwd(); err == nil {
+		_ = doc.Set("config.workingDir", wd)
+	} else {
+		_ = doc.Set("config.workingDir", "")
+	}
 	_ = doc.Set("config.date", time.Now().UTC().Format("2006-01-02"))
 	_ = doc.Set("config.environment", runtime.GOOS)
 	_ = doc.SetRawBytes("config.structure", []byte("[]"))
@@ -92,7 +108,7 @@ func ConvertOpenAIRequestToCommandCode(modelName string, rawJSON []byte, stream 
 
 	doc := BuildCommandCodeEnvelopeDoc(modelName, stream)
 
-	maxTokens := int64(defaultMaxTokens)
+	maxTokens := int64(DefaultMaxTokens)
 	if v := root.Get("max_tokens"); v.Exists() && v.Type != ojson.Null {
 		maxTokens = v.Int()
 	} else if v := root.Get("max_completion_tokens"); v.Exists() && v.Type != ojson.Null {
@@ -100,9 +116,9 @@ func ConvertOpenAIRequestToCommandCode(modelName string, rawJSON []byte, stream 
 	} else if v := root.Get("max_output_tokens"); v.Exists() && v.Type != ojson.Null {
 		maxTokens = v.Int()
 	}
-	_ = doc.Set("params.max_tokens", maxTokens)
+	_ = doc.Set("params.max_tokens", ClampMaxTokens(maxTokens))
 
-	temp := defaultTemperature
+	temp := DefaultTemperature
 	if v := root.Get("temperature"); v.Exists() && v.Type != ojson.Null {
 		temp = v.Float()
 	}
@@ -110,6 +126,10 @@ func ConvertOpenAIRequestToCommandCode(modelName string, rawJSON []byte, stream 
 
 	if v := root.Get("top_p"); v.Exists() && v.Type != ojson.Null {
 		_ = doc.Set("params.top_p", v.Float())
+	}
+
+	if effort := ExtractReasoningEffort(root); effort != "" {
+		_ = doc.Set("params.reasoning_effort", effort)
 	}
 
 	messages, system := convertMessages(root.Get("messages"))
@@ -133,8 +153,31 @@ func convertMessages(messages ojson.Result) (raw []byte, system string) {
 	outDoc := ojson.NewDoc([]byte("[]"))
 	var systemParts []string
 	// OpenCode/AI SDK clients often omit tool message "name". CommandCode/AI SDK
-	// tool-result parts require toolName, so backfill from the matching tool_call.
+	// tool-result parts require toolName, so pre-collect all tool_calls by id.
 	toolNameByCallID := make(map[string]string)
+	messages.ForEach(func(_, m ojson.Result) bool {
+		if m.Get("role").String() != "assistant" {
+			return true
+		}
+		if tcs := m.Get("tool_calls"); tcs.IsArray() {
+			tcs.ForEach(func(_, tc ojson.Result) bool {
+				id := firstNonEmpty(
+					strings.TrimSpace(tc.Get("id").String()),
+					strings.TrimSpace(tc.Get("tool_call_id").String()),
+					strings.TrimSpace(tc.Get("call_id").String()),
+				)
+				name := firstNonEmpty(
+					strings.TrimSpace(tc.Get("function.name").String()),
+					strings.TrimSpace(tc.Get("name").String()),
+				)
+				if id != "" && name != "" {
+					toolNameByCallID[id] = name
+				}
+				return true
+			})
+		}
+		return true
+	})
 
 	messages.ForEach(func(_, m ojson.Result) bool {
 		role := m.Get("role").String()
@@ -152,10 +195,14 @@ func convertMessages(messages ojson.Result) (raw []byte, system string) {
 				strings.TrimSpace(m.Get("tool_call_id").String()),
 				strings.TrimSpace(m.Get("call_id").String()),
 			)
-			toolName := firstNonEmpty(strings.TrimSpace(m.Get("name").String()), toolNameByCallID[toolCallID])
+			toolName := firstNonEmpty(strings.TrimSpace(m.Get("name").String()), toolNameByCallID[toolCallID], "unknown")
+			outputType := "text"
+			if m.Get("is_error").Bool() || strings.EqualFold(strings.TrimSpace(m.Get("status").String()), "error") {
+				outputType = "error-text"
+			}
 			_ = blockDoc.Set("toolCallId", toolCallID)
 			_ = blockDoc.Set("toolName", toolName)
-			_ = blockDoc.Set("output.type", "text")
+			_ = blockDoc.Set("output.type", outputType)
 			_ = blockDoc.Set("output.value", value)
 			msgDoc := ojson.NewDoc([]byte(`{"role":"tool","content":[]}`))
 			_ = msgDoc.SetRawBytes("content.-1", blockDoc.Bytes())
@@ -163,6 +210,16 @@ func convertMessages(messages ojson.Result) (raw []byte, system string) {
 		case "assistant":
 			contentDoc := ojson.NewDoc([]byte("[]"))
 			blockCount := 0
+			if rc := strings.TrimSpace(firstNonEmpty(
+				flattenText(m.Get("reasoning_content")),
+				flattenText(m.Get("thought")),
+				flattenText(m.Get("reasoning")),
+			)); rc != "" {
+				rbDoc := ojson.NewDoc([]byte(`{"type":"reasoning"}`))
+				_ = rbDoc.Set("text", rc)
+				_ = contentDoc.SetRawBytes("-1", rbDoc.Bytes())
+				blockCount++
+			}
 			if text := flattenText(m.Get("content")); text != "" {
 				tbDoc := ojson.NewDoc([]byte(`{"type":"text"}`))
 				_ = tbDoc.Set("text", text)
@@ -178,13 +235,11 @@ func convertMessages(messages ojson.Result) (raw []byte, system string) {
 						strings.TrimSpace(tc.Get("tool_call_id").String()),
 						strings.TrimSpace(tc.Get("call_id").String()),
 					)
-					toolName := strings.TrimSpace(fn.Get("name").String())
-					if toolCallID != "" && toolName != "" {
-						toolNameByCallID[toolCallID] = toolName
-					}
+					toolName := firstNonEmpty(strings.TrimSpace(fn.Get("name").String()), strings.TrimSpace(tc.Get("name").String()))
+					inputBytes := parseToolCallInput(fn.Get("arguments"), tc.Get("input"))
 					_ = blockDoc.Set("toolCallId", toolCallID)
 					_ = blockDoc.Set("toolName", toolName)
-					_ = blockDoc.SetRawBytes("input", safeParseJSON(fn.Get("arguments").String()))
+					_ = blockDoc.SetRawBytes("input", inputBytes)
 					_ = contentDoc.SetRawBytes("-1", blockDoc.Bytes())
 					blockCount++
 					return true
@@ -283,14 +338,50 @@ func toContentBlocks(content ojson.Result) []byte {
 	return doc.Bytes()
 }
 
-func safeParseJSON(s string) []byte {
-	if s == "" {
-		return []byte("{}")
-	}
-	if ojson.Valid(s) {
-		return []byte(s)
+func parseToolCallInput(candidates ...ojson.Result) []byte {
+	for _, r := range candidates {
+		if !r.Exists() || r.Type == ojson.Null {
+			continue
+		}
+		if r.Type == ojson.String {
+			return safeParseJSON(r.String())
+		}
+		return []byte(r.Raw)
 	}
 	return []byte("{}")
+}
+
+func safeParseJSON(s string) []byte {
+	trimmed := strings.TrimSpace(s)
+	if trimmed == "" {
+		return []byte("{}")
+	}
+	if ojson.Valid(trimmed) {
+		res := ojson.Get(trimmed, "@this")
+		if res.IsObject() {
+			return []byte(trimmed)
+		}
+		valDoc := ojson.NewDoc([]byte(`{}`))
+		_ = valDoc.SetRaw("value", trimmed)
+		return valDoc.Bytes()
+	}
+	rawDoc := ojson.NewDoc([]byte(`{}`))
+	_ = rawDoc.Set("raw", s)
+	return rawDoc.Bytes()
+}
+
+// ExtractReasoningEffort reads reasoning effort from OpenAI or Claude request fields.
+func ExtractReasoningEffort(root ojson.Result) string {
+	if v := root.Get("reasoning_effort"); v.Exists() && v.Type == ojson.String {
+		return strings.TrimSpace(v.String())
+	}
+	if v := root.Get("output_config.effort"); v.Exists() && v.Type == ojson.String {
+		return strings.TrimSpace(v.String())
+	}
+	if v := root.Get("reasoning.effort"); v.Exists() && v.Type == ojson.String {
+		return strings.TrimSpace(v.String())
+	}
+	return ""
 }
 
 func firstNonEmpty(values ...string) string {

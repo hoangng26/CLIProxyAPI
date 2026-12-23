@@ -289,6 +289,10 @@ func (u *catalogUpdater) refreshOnDemandWithProxy(ctx context.Context, fallbackS
 }
 
 func readCatalogSource(ctx context.Context, source string) ([]byte, error) {
+	return readCatalogSourceWithHeaders(ctx, source, nil)
+}
+
+func readCatalogSourceWithHeaders(ctx context.Context, source string, headers map[string]string) ([]byte, error) {
 	var reader io.ReadCloser
 	if filepath.IsAbs(source) {
 		file, errOpen := os.Open(source)
@@ -313,6 +317,9 @@ func readCatalogSource(ctx context.Context, source string) ([]byte, error) {
 		req, errRequest := http.NewRequestWithContext(attemptCtx, http.MethodGet, source, nil)
 		if errRequest != nil {
 			return nil, errRequest
+		}
+		for k, v := range headers {
+			req.Header.Set(k, v)
 		}
 		resp, errDo := client.Do(req)
 		if errDo != nil {
@@ -342,6 +349,10 @@ func readCatalogSource(ctx context.Context, source string) ([]byte, error) {
 }
 
 func catalogFetcherWithSource(embedded []byte, urls []string, validate func([]byte) error) func(context.Context, string) ([]byte, string, error) {
+	return catalogFetcherWithHeadersAndSource(embedded, urls, nil, validate)
+}
+
+func catalogFetcherWithHeadersAndSource(embedded []byte, urls []string, headers map[string]string, validate func([]byte) error) func(context.Context, string) ([]byte, string, error) {
 	return func(ctx context.Context, source string) ([]byte, string, error) {
 		if source == embeddedCatalogSource {
 			return embedded, embeddedCatalogSource, nil
@@ -351,7 +362,7 @@ func catalogFetcherWithSource(embedded []byte, urls []string, validate func([]by
 			sources = []string{source}
 		}
 		for _, candidate := range sources {
-			data, errRead := readCatalogSource(ctx, candidate)
+			data, errRead := readCatalogSourceWithHeaders(ctx, candidate, headers)
 			if errRead == nil && validate(data) == nil {
 				return data, candidate, nil
 			}
@@ -402,22 +413,22 @@ func publishCatalogBytes(data []byte) ([]string, error) {
 	return detectChangedProviders(old, &parsed), nil
 }
 
-func dynamicCatalogFetcherWithSource(embedded []byte, urls *[]string, validate func([]byte) error) func(context.Context, string) ([]byte, string, error) {
+func dynamicCatalogFetcherWithHeadersAndSource(embedded []byte, urls *[]string, headers map[string]string, validate func([]byte) error) func(context.Context, string) ([]byte, string, error) {
 	return func(ctx context.Context, source string) ([]byte, string, error) {
 		var currentURLs []string
 		if urls != nil {
 			currentURLs = *urls
 		}
-		return catalogFetcherWithSource(embedded, currentURLs, validate)(ctx, source)
+		return catalogFetcherWithHeadersAndSource(embedded, currentURLs, headers, validate)(ctx, source)
 	}
 }
 
 var generalCatalogUpdater = &catalogUpdater{
-	fetchWithSource: dynamicCatalogFetcherWithSource(embeddedModelsJSON, &modelsURLs, validateCatalogBytes),
+	fetchWithSource: dynamicCatalogFetcherWithHeadersAndSource(embeddedModelsJSON, &modelsURLs, nil, validateCatalogBytes),
 	publish:         publishCatalogBytes,
 }
 var codexCatalogUpdater = &catalogUpdater{
-	fetchWithSource: dynamicCatalogFetcherWithSource(embeddedCodexClientModelsJSON, &codexClientModelsURLs, ValidateCodexClientModelsJSON),
+	fetchWithSource: dynamicCatalogFetcherWithHeadersAndSource(embeddedCodexClientModelsJSON, &codexClientModelsURLs, nil, ValidateCodexClientModelsJSON),
 	publish: func(data []byte) ([]string, error) {
 		changed, errLoad := loadCodexClientModelsFromBytes(data, "catalog")
 		if errLoad == nil && changed {
@@ -427,7 +438,7 @@ var codexCatalogUpdater = &catalogUpdater{
 	},
 }
 var devinCatalogUpdater = &catalogUpdater{
-	fetchWithSource: dynamicCatalogFetcherWithSource(embeddedDevinModelsJSON, &devinModelsURLs, validateDevinCatalogBytes),
+	fetchWithSource: dynamicCatalogFetcherWithHeadersAndSource(embeddedDevinModelsJSON, &devinModelsURLs, nil, validateDevinCatalogBytes),
 	publish: func(data []byte) ([]string, error) {
 		changed, errLoad := loadDevinModelsFromBytes(data, "catalog")
 		if errLoad == nil && changed {
@@ -437,7 +448,7 @@ var devinCatalogUpdater = &catalogUpdater{
 	},
 }
 var commandCodeCatalogUpdater = &catalogUpdater{
-	fetchWithSource: dynamicCatalogFetcherWithSource(embeddedCommandCodeModelsJSON, &commandCodeModelsURLs, validateCommandCodeCatalogBytes),
+	fetchWithSource: dynamicCatalogFetcherWithHeadersAndSource(embeddedCommandCodeModelsJSON, &commandCodeModelsURLs, commandCodeCatalogHeaders, validateCommandCodeCatalogBytes),
 	publish: func(data []byte) ([]string, error) {
 		changed, errLoad := loadCommandCodeModelsFromBytes(data, "catalog")
 		if errLoad == nil && changed {

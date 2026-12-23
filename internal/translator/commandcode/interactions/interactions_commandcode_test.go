@@ -21,8 +21,11 @@ func TestConvertInteractionsRequestToCommandCode_BasicEnvelope(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	if ojson.GetBytesNoCopy(out, "memory").Type != ojson.String {
-		t.Fatalf("memory must be string: %s", out)
+	if ojson.GetBytesNoCopy(out, "memory").Type != ojson.Null {
+		t.Fatalf("memory must be null: %s", out)
+	}
+	if ojson.GetBytesNoCopy(out, "permissionMode").String() != "standard" {
+		t.Fatalf("permissionMode must be standard: %s", out)
 	}
 	if !ojson.GetBytesNoCopy(out, "config").IsObject() {
 		t.Fatalf("config must be object: %s", out)

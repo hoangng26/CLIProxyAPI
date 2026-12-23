@@ -23,6 +23,7 @@ type commandCodeStreamState struct {
 	FinishReason  string
 	PromptTokens  int64
 	CompletionTok int64
+	CachedTokens  int64
 	HasUsage      bool
 }
 
@@ -85,10 +86,45 @@ func mapFinishReason(reason string) string {
 	}
 }
 
-func applyUsageDoc(doc *ojson.Doc, prompt, completion int64) {
+func applyUsageDoc(doc *ojson.Doc, prompt, completion, cached int64) {
 	_ = doc.Set("usage.prompt_tokens", prompt)
 	_ = doc.Set("usage.completion_tokens", completion)
 	_ = doc.Set("usage.total_tokens", prompt+completion)
+	if cached > 0 {
+		_ = doc.Set("usage.prompt_tokens_details.cached_tokens", cached)
+	}
+}
+
+// CommandCodeUsageCounts holds normalized token counts extracted from a
+// CommandCode usage or totalUsage JSON object.
+type CommandCodeUsageCounts struct {
+	Input      int64
+	Output     int64
+	CacheRead  int64
+	CacheWrite int64
+}
+
+// ParseCommandCodeUsageCounts extracts input, output, and cache token counts
+// from a CommandCode usage or totalUsage JSON object.
+func ParseCommandCodeUsageCounts(usage ojson.Result) CommandCodeUsageCounts {
+	counts := CommandCodeUsageCounts{
+		Input:  firstJSONInt(usage, "promptTokens", "prompt_tokens", "inputTokens", "input_tokens"),
+		Output: firstJSONInt(usage, "completionTokens", "completion_tokens", "outputTokens", "output_tokens"),
+	}
+	if details := usage.Get("inputTokenDetails"); details.Exists() {
+		counts.CacheRead = firstJSONInt(details, "cacheReadTokens", "cache_read_tokens", "cachedTokens", "cached_tokens")
+		counts.CacheWrite = firstJSONInt(details, "cacheWriteTokens", "cache_write_tokens", "cacheCreationTokens", "cache_creation_tokens")
+	}
+	return counts
+}
+
+func firstJSONInt(node ojson.Result, keys ...string) int64 {
+	for _, k := range keys {
+		if v := node.Get(k); v.Exists() {
+			return v.Int()
+		}
+	}
+	return 0
 }
 
 func mergeUsageFromEvent(state *commandCodeStreamState, usage ojson.Result) {
@@ -96,24 +132,10 @@ func mergeUsageFromEvent(state *commandCodeStreamState, usage ojson.Result) {
 		return
 	}
 	state.HasUsage = true
-	if v := usage.Get("promptTokens"); v.Exists() {
-		state.PromptTokens = v.Int()
-	} else if v := usage.Get("prompt_tokens"); v.Exists() {
-		state.PromptTokens = v.Int()
-	} else if v := usage.Get("inputTokens"); v.Exists() {
-		state.PromptTokens = v.Int()
-	} else if v := usage.Get("input_tokens"); v.Exists() {
-		state.PromptTokens = v.Int()
-	}
-	if v := usage.Get("completionTokens"); v.Exists() {
-		state.CompletionTok = v.Int()
-	} else if v := usage.Get("completion_tokens"); v.Exists() {
-		state.CompletionTok = v.Int()
-	} else if v := usage.Get("outputTokens"); v.Exists() {
-		state.CompletionTok = v.Int()
-	} else if v := usage.Get("output_tokens"); v.Exists() {
-		state.CompletionTok = v.Int()
-	}
+	counts := ParseCommandCodeUsageCounts(usage)
+	state.PromptTokens = counts.Input
+	state.CompletionTok = counts.Output
+	state.CachedTokens = counts.CacheRead
 }
 
 // ConvertCommandCodeResponseToOpenAI converts one CommandCode NDJSON event line into
@@ -289,7 +311,7 @@ func ConvertCommandCodeResponseToOpenAI(_ context.Context, modelName string, _, 
 		}
 		chunkDoc := makeOpenAIChunkDoc(state, nil, &fr)
 		if state.HasUsage {
-			applyUsageDoc(chunkDoc, state.PromptTokens, state.CompletionTok)
+			applyUsageDoc(chunkDoc, state.PromptTokens, state.CompletionTok, state.CachedTokens)
 		}
 		return [][]byte{chunkDoc.Bytes()}
 
@@ -453,7 +475,11 @@ func ConvertCommandCodeResponseToOpenAINonStream(ctx context.Context, modelName 
 	}
 	_ = outDoc.Set("choices.0.finish_reason", finishReason)
 	if hasUsage {
-		applyUsageDoc(outDoc, promptTok, completionTok)
+		var cachedTok int64
+		if st, ok := param.(*commandCodeStreamState); ok && st != nil {
+			cachedTok = st.CachedTokens
+		}
+		applyUsageDoc(outDoc, promptTok, completionTok, cachedTok)
 	}
 	return outDoc.Bytes()
 }

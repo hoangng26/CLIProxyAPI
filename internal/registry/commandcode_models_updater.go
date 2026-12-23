@@ -3,7 +3,7 @@ package registry
 import "context"
 
 var commandCodeModelsURLs = []string{
-	"https://api.commandcode.ai/provider/v1/models",
+	"https://api.commandcode.ai/provider/v1/models?view=client",
 }
 
 // StartCommandCodeModelsUpdater starts a background updater that fetches the

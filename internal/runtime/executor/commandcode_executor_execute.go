@@ -112,7 +112,7 @@ func (e *CommandCodeExecutor) doUpstream(ctx context.Context, auth *cliproxyauth
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Authorization", "Bearer "+apiKey)
-	applyCommandCodeFixedHeaders(httpReq)
+	applyCommandCodeFixedHeaders(httpReq, auth, body)
 	var attrs map[string]string
 	if auth != nil {
 		attrs = auth.Attributes

@@ -38,6 +38,7 @@ var nativeProviderAppliers = map[string]ProviderApplier{
 	"kimi.ai":     nil,
 	"kimi.com":    nil,
 	"xai":         nil,
+	"commandcode": nil,
 }
 
 // pluginProviderAppliers maps plugin-owned provider names to their implementations.
@@ -889,6 +890,13 @@ func extractThinkingConfigFromGetter(get func(string) ojson.Result, provider str
 		return extractCodexConfigFromGetter(get)
 	case "kimi", "kimi-ai", "kimi.ai", "kimi.com":
 		return extractKimiConfigFromGetter(get)
+	case "commandcode":
+		if v := get("params.reasoning_effort"); v.Exists() && v.Type == ojson.String {
+			if cfg := thinkingConfigFromLevelString(v.String()); hasThinkingConfig(cfg) {
+				return cfg
+			}
+		}
+		return extractOpenAIConfigFromGetter(get)
 	default:
 		return ThinkingConfig{}
 	}
