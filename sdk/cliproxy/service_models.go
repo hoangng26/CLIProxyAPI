@@ -601,7 +601,14 @@ func registerNamedGroupModelsForAuth[T any](
 		return true
 	}
 
-	if spec.cache != nil && spec.cache.cfg == cfg {
+	allowConfigGroup := true
+	if a.AuthKind() == coreauth.AuthKindAPIKey {
+		if src := a.AuthSourceKind(); src != "" && src != coreauth.AuthSourceConfig {
+			allowConfigGroup = false
+		}
+	}
+
+	if allowConfigGroup && spec.cache != nil && spec.cache.cfg == cfg {
 		if cached, ok := spec.cache.lookup(a, groupName); ok {
 			targetKey := providerKey
 			if targetKey == "" {
@@ -610,25 +617,27 @@ func registerNamedGroupModelsForAuth[T any](
 			return publishModels(targetKey, cached.models), true
 		}
 	}
-	if indexed := configEntryForAuthIndex(a, spec.entries); indexed != nil && openAINamedGroupMatchesAuth(spec.getName(indexed), spec.getBaseURL(indexed), groupName, spec.defaultProvider, a) && registerEntry(indexed) {
-		return published, true
-	}
-	var attrBase string
-	if a.Attributes != nil {
-		attrBase = strings.TrimSpace(a.Attributes["base_url"])
-	}
-	if attrBase != "" {
-		for i := range spec.entries {
-			entry := &spec.entries[i]
-			if openAINamedGroupMatchesAuth(spec.getName(entry), spec.getBaseURL(entry), groupName, spec.defaultProvider, a) && registerEntry(entry) {
-				return published, true
-			}
+	if allowConfigGroup {
+		if indexed := configEntryForAuthIndex(a, spec.entries); indexed != nil && openAINamedGroupMatchesAuth(spec.getName(indexed), spec.getBaseURL(indexed), groupName, spec.defaultProvider, a) && registerEntry(indexed) {
+			return published, true
 		}
-	} else {
-		for i := range spec.entries {
-			entry := &spec.entries[i]
-			if strings.EqualFold(strings.TrimSpace(spec.getName(entry)), strings.TrimSpace(groupName)) && registerEntry(entry) {
-				return published, true
+		var attrBase string
+		if a.Attributes != nil {
+			attrBase = strings.TrimSpace(a.Attributes["base_url"])
+		}
+		if attrBase != "" {
+			for i := range spec.entries {
+				entry := &spec.entries[i]
+				if openAINamedGroupMatchesAuth(spec.getName(entry), spec.getBaseURL(entry), groupName, spec.defaultProvider, a) && registerEntry(entry) {
+					return published, true
+				}
+			}
+		} else {
+			for i := range spec.entries {
+				entry := &spec.entries[i]
+				if strings.EqualFold(strings.TrimSpace(spec.getName(entry)), strings.TrimSpace(groupName)) && registerEntry(entry) {
+					return published, true
+				}
 			}
 		}
 	}
