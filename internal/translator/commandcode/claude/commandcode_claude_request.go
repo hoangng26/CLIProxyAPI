@@ -10,11 +10,6 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
 )
 
-const (
-	defaultMaxTokens   = 32000
-	defaultTemperature = 0.3
-)
-
 // ConvertClaudeRequestToCommandCode maps a Claude /v1/messages body into a
 // CommandCode /alpha/generate envelope.
 func ConvertClaudeRequestToCommandCode(modelName string, rawJSON []byte, stream bool) ([]byte, error) {
@@ -25,13 +20,13 @@ func ConvertClaudeRequestToCommandCode(modelName string, rawJSON []byte, stream 
 	root := util.ParseGJSONBytesNoCopy(rawJSON)
 	doc := ccchat.BuildCommandCodeEnvelopeDoc(modelName, stream)
 
-	maxTokens := int64(defaultMaxTokens)
+	maxTokens := int64(ccchat.DefaultMaxTokens)
 	if v := root.Get("max_tokens"); v.Exists() && v.Type != ojson.Null {
 		maxTokens = v.Int()
 	}
-	_ = doc.Set("params.max_tokens", maxTokens)
+	_ = doc.Set("params.max_tokens", ccchat.ClampMaxTokens(maxTokens))
 
-	temp := defaultTemperature
+	temp := ccchat.DefaultTemperature
 	if v := root.Get("temperature"); v.Exists() && v.Type != ojson.Null {
 		temp = v.Float()
 	}
@@ -39,6 +34,10 @@ func ConvertClaudeRequestToCommandCode(modelName string, rawJSON []byte, stream 
 
 	if v := root.Get("top_p"); v.Exists() && v.Type != ojson.Null {
 		_ = doc.Set("params.top_p", v.Float())
+	}
+
+	if effort := ccchat.ExtractReasoningEffort(root); effort != "" {
+		_ = doc.Set("params.reasoning_effort", effort)
 	}
 
 	if system := convertClaudeSystem(root.Get("system")); system != "" {
@@ -252,11 +251,15 @@ func newToolResultMessageDoc(part ojson.Result, toolNameByCallID map[string]stri
 		strings.TrimSpace(part.Get("tool_use_id").String()),
 		strings.TrimSpace(part.Get("tool_call_id").String()),
 	)
-	toolName := firstNonEmpty(strings.TrimSpace(part.Get("name").String()), toolNameByCallID[toolCallID])
+	toolName := firstNonEmpty(strings.TrimSpace(part.Get("name").String()), toolNameByCallID[toolCallID], "unknown")
+	outputType := "text"
+	if part.Get("is_error").Bool() {
+		outputType = "error-text"
+	}
 	blockDoc := ojson.NewDoc([]byte(`{"type":"tool-result"}`))
 	_ = blockDoc.Set("toolCallId", toolCallID)
 	_ = blockDoc.Set("toolName", toolName)
-	_ = blockDoc.Set("output.type", "text")
+	_ = blockDoc.Set("output.type", outputType)
 	_ = blockDoc.Set("output.value", flattenToolResultValue(part.Get("content")))
 	msgDoc := ojson.NewDoc([]byte(`{"role":"tool","content":[]}`))
 	_ = msgDoc.SetRawBytes("content.-1", blockDoc.Bytes())

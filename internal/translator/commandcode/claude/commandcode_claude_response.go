@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/MoeForge/moego/ojson"
+	ccchat "github.com/router-for-me/CLIProxyAPI/v8/internal/translator/commandcode/openai/chat-completions"
 	translatorcommon "github.com/router-for-me/CLIProxyAPI/v8/internal/translator/common"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
 )
@@ -25,6 +26,8 @@ type claudeStreamState struct {
 	ToolIndexByID     map[string]int
 	InputTokens       int64
 	OutputTokens      int64
+	CacheReadTokens   int64
+	CacheWriteTokens  int64
 	HasUsage          bool
 	PendingStopReason string
 }
@@ -82,24 +85,11 @@ func mergeClaudeUsage(state *claudeStreamState, usage ojson.Result) {
 		return
 	}
 	state.HasUsage = true
-	if v := usage.Get("promptTokens"); v.Exists() {
-		state.InputTokens = v.Int()
-	} else if v := usage.Get("prompt_tokens"); v.Exists() {
-		state.InputTokens = v.Int()
-	} else if v := usage.Get("inputTokens"); v.Exists() {
-		state.InputTokens = v.Int()
-	} else if v := usage.Get("input_tokens"); v.Exists() {
-		state.InputTokens = v.Int()
-	}
-	if v := usage.Get("completionTokens"); v.Exists() {
-		state.OutputTokens = v.Int()
-	} else if v := usage.Get("completion_tokens"); v.Exists() {
-		state.OutputTokens = v.Int()
-	} else if v := usage.Get("outputTokens"); v.Exists() {
-		state.OutputTokens = v.Int()
-	} else if v := usage.Get("output_tokens"); v.Exists() {
-		state.OutputTokens = v.Int()
-	}
+	counts := ccchat.ParseCommandCodeUsageCounts(usage)
+	state.InputTokens = counts.Input
+	state.OutputTokens = counts.Output
+	state.CacheReadTokens = counts.CacheRead
+	state.CacheWriteTokens = counts.CacheWrite
 }
 
 func toolCallID(root ojson.Result) string {
@@ -229,6 +219,12 @@ func emitMessageDeltaAndStop(state *claudeStreamState) [][]byte {
 	_ = doc.Set("delta.stop_reason", reason)
 	_ = doc.Set("usage.input_tokens", state.InputTokens)
 	_ = doc.Set("usage.output_tokens", state.OutputTokens)
+	if state.CacheReadTokens > 0 {
+		_ = doc.Set("usage.cache_read_input_tokens", state.CacheReadTokens)
+	}
+	if state.CacheWriteTokens > 0 {
+		_ = doc.Set("usage.cache_creation_input_tokens", state.CacheWriteTokens)
+	}
 	state.MessageStopped = true
 	return [][]byte{
 		emitSSE("message_delta", doc.Bytes()),
@@ -445,7 +441,7 @@ func ConvertCommandCodeResponseToClaudeNonStream(ctx context.Context, modelName 
 	id := ""
 	model := modelName
 	stop := "end_turn"
-	var inTok, outTok int64
+	var inTok, outTok, cacheReadTok, cacheWriteTok int64
 	if st, ok := param.(*claudeStreamState); ok && st != nil {
 		id = st.MessageID
 		model = st.Model
@@ -457,6 +453,8 @@ func ConvertCommandCodeResponseToClaudeNonStream(ctx context.Context, modelName 
 		}
 		inTok = st.InputTokens
 		outTok = st.OutputTokens
+		cacheReadTok = st.CacheReadTokens
+		cacheWriteTok = st.CacheWriteTokens
 	}
 	if id == "" {
 		id = fmt.Sprintf("msg_%d", time.Now().UnixNano())
@@ -469,6 +467,12 @@ func ConvertCommandCodeResponseToClaudeNonStream(ctx context.Context, modelName 
 	_ = outDoc.Set("stop_reason", stop)
 	_ = outDoc.Set("usage.input_tokens", inTok)
 	_ = outDoc.Set("usage.output_tokens", outTok)
+	if cacheReadTok > 0 {
+		_ = outDoc.Set("usage.cache_read_input_tokens", cacheReadTok)
+	}
+	if cacheWriteTok > 0 {
+		_ = outDoc.Set("usage.cache_creation_input_tokens", cacheWriteTok)
+	}
 
 	if thinking.Len() > 0 {
 		blockDoc := ojson.NewDoc([]byte(`{"type":"thinking","thinking":""}`))

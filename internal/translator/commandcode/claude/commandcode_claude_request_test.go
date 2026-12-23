@@ -10,8 +10,11 @@ import (
 
 func assertZodEnvelope(t *testing.T, out []byte) {
 	t.Helper()
-	if ojson.GetBytesNoCopy(out, "memory").Type != ojson.String {
-		t.Fatalf("memory must be string: %s", out)
+	if ojson.GetBytesNoCopy(out, "memory").Type != ojson.Null {
+		t.Fatalf("memory must be null: %s", out)
+	}
+	if ojson.GetBytesNoCopy(out, "permissionMode").String() != "standard" {
+		t.Fatalf("permissionMode must be standard: %s", out)
 	}
 	if !ojson.GetBytesNoCopy(out, "config").IsObject() {
 		t.Fatalf("config must be object: %s", out)
@@ -53,8 +56,8 @@ func TestConvertClaudeRequestToCommandCode_UsesDefaultsForNullParameters(t *test
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if got := ojson.GetBytesNoCopy(out, "params.max_tokens").Int(); got != 32000 {
-		t.Fatalf("max_tokens=%d want 32000", got)
+	if got := ojson.GetBytesNoCopy(out, "params.max_tokens").Int(); got != 64000 {
+		t.Fatalf("max_tokens=%d want 64000", got)
 	}
 	if got := ojson.GetBytesNoCopy(out, "params.temperature").Float(); got != 0.3 {
 		t.Fatalf("temperature=%v want 0.3", got)
@@ -214,7 +217,7 @@ func TestConvertClaudeRequestToCommandCode_AllPartsDroppedEmitsEmptyUser(t *test
 
 func TestClaudeCommandCodeRegistered(t *testing.T) {
 	out := itranslator.Request(Claude, CommandCode, "deepseek/deepseek-v4-pro", []byte(`{"messages":[{"role":"user","content":"Hello"}]}`), true)
-	if ojson.GetBytesNoCopy(out, "memory").Type != ojson.String {
+	if ojson.GetBytesNoCopy(out, "memory").Type != ojson.Null {
 		t.Fatalf("registry did not use Claude mapper: %s", out)
 	}
 	if !ojson.GetBytesNoCopy(out, "params.messages").IsArray() {

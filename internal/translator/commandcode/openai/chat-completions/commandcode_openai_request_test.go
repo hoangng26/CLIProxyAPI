@@ -57,13 +57,13 @@ func TestConvertOpenAIRequestToCommandCode_SystemAndTools(t *testing.T) {
 }
 
 func TestConvertOpenAIRequestToCommandCode_DefaultsAndTokenFallbacks(t *testing.T) {
-	// Default max_tokens=32000 and temperature=0.3
+	// Default max_tokens=64000 and temperature=0.3
 	outDefault, err := ConvertOpenAIRequestToCommandCode("m", []byte(`{"messages":[{"role":"user","content":"hi"}]}`), false)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if got := ojson.GetBytesNoCopy(outDefault, "params.max_tokens").Int(); got != 32000 {
-		t.Fatalf("default max_tokens=%d want 32000", got)
+	if got := ojson.GetBytesNoCopy(outDefault, "params.max_tokens").Int(); got != 64000 {
+		t.Fatalf("default max_tokens=%d want 64000", got)
 	}
 	if got := ojson.GetBytesNoCopy(outDefault, "params.temperature").Float(); got != 0.3 {
 		t.Fatalf("default temperature=%v want 0.3", got)
@@ -243,8 +243,11 @@ func TestConvertOpenAIRequestToCommandCode_InvalidJSON(t *testing.T) {
 func TestBuildCommandCodeEnvelopeDoc_ZodShape(t *testing.T) {
 	doc := BuildCommandCodeEnvelopeDoc("deepseek/deepseek-v4-pro", true)
 	out := doc.Bytes()
-	if ojson.GetBytesNoCopy(out, "memory").Type != ojson.String {
+	if ojson.GetBytesNoCopy(out, "memory").Type != ojson.Null {
 		t.Fatalf("memory type=%s raw=%s", ojson.GetBytesNoCopy(out, "memory").Type, out)
+	}
+	if ojson.GetBytesNoCopy(out, "permissionMode").String() != "standard" {
+		t.Fatalf("permissionMode=%s", ojson.GetBytesNoCopy(out, "permissionMode").Raw)
 	}
 	if !ojson.GetBytesNoCopy(out, "config").IsObject() {
 		t.Fatalf("config must be object: %s", out)
@@ -263,5 +266,40 @@ func TestBuildCommandCodeEnvelopeDoc_ZodShape(t *testing.T) {
 	}
 	if ojson.GetBytesNoCopy(out, "params.messages").Exists() {
 		t.Fatal("envelope must not set params.messages")
+	}
+}
+
+func TestConvertOpenAIRequestToCommandCode_DataBridgeEdgeCases(t *testing.T) {
+	in := []byte(`{
+		"max_tokens": 350000,
+		"output_config": {"effort": "high"},
+		"messages": [
+			{"role": "assistant", "reasoning_content": "   ", "tool_calls": [{"id": "c1", "function": {"name": "read_file", "arguments": "not-json"}}]},
+			{"role": "tool", "tool_call_id": "c1", "is_error": true, "content": "boom"},
+			{"role": "tool", "tool_call_id": "missing_id", "content": "ok"}
+		]
+	}`)
+	out, err := ConvertOpenAIRequestToCommandCode("m", in, true)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got := ojson.GetBytesNoCopy(out, "params.max_tokens").Int(); got != 200000 {
+		t.Fatalf("capped max_tokens=%d want 200000", got)
+	}
+	if got := ojson.GetBytesNoCopy(out, "params.reasoning_effort").String(); got != "high" {
+		t.Fatalf("params.reasoning_effort=%q want high", got)
+	}
+	// Empty whitespace reasoning_content must not emit a dummy reasoning block.
+	if got := ojson.GetBytesNoCopy(out, "params.messages.0.content.0.type").String(); got != "tool-call" {
+		t.Fatalf("assistant content.0.type=%q want tool-call", got)
+	}
+	if got := ojson.GetBytesNoCopy(out, "params.messages.0.content.0.input.raw").String(); got != "not-json" {
+		t.Fatalf("rescued input.raw=%q want not-json", got)
+	}
+	if got := ojson.GetBytesNoCopy(out, "params.messages.1.content.0.output.type").String(); got != "error-text" {
+		t.Fatalf("error tool output.type=%q want error-text", got)
+	}
+	if got := ojson.GetBytesNoCopy(out, "params.messages.2.content.0.toolName").String(); got != "unknown" {
+		t.Fatalf("missing toolName=%q want unknown", got)
 	}
 }

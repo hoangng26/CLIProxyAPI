@@ -12,14 +12,14 @@ import (
 
 func TestEmbeddedCommandCodeModelsLoaded(t *testing.T) {
 	models := GetCommandCodeModels()
-	if len(models) != 13 {
-		t.Fatalf("expected 13 embedded CommandCode models, got %d", len(models))
+	if len(models) != 26 {
+		t.Fatalf("expected 26 embedded CommandCode models, got %d", len(models))
 	}
 	if models[0].ID != "deepseek/deepseek-v4-pro" {
 		t.Fatalf("first model ID = %q, want %q", models[0].ID, "deepseek/deepseek-v4-pro")
 	}
-	if models[len(models)-1].ID != "stepfun/Step-3.5-Flash" {
-		t.Fatalf("last model ID = %q, want %q", models[len(models)-1].ID, "stepfun/Step-3.5-Flash")
+	if models[len(models)-1].ID != "claude-fable-5-2" {
+		t.Fatalf("last model ID = %q, want %q", models[len(models)-1].ID, "claude-fable-5-2")
 	}
 	for i, m := range models {
 		if m == nil {
@@ -37,7 +37,7 @@ func TestEmbeddedCommandCodeModelsLoaded(t *testing.T) {
 	models[0].ID = "mutated-id"
 	models[0] = nil
 	again := GetCommandCodeModels()
-	if len(again) != 13 || again[0] == nil || again[0].ID != "deepseek/deepseek-v4-pro" {
+	if len(again) != 26 || again[0] == nil || again[0].ID != "deepseek/deepseek-v4-pro" {
 		t.Fatalf("GetCommandCodeModels was mutated by caller: %+v", again[0])
 	}
 }
@@ -81,6 +81,45 @@ func TestValidateCommandCodeModelsJSON_DedupeAndRejectEmpty(t *testing.T) {
 	if m.InputTokenLimit != 131072 {
 		t.Errorf("InputTokenLimit = %d, want 131072", m.InputTokenLimit)
 	}
+	if m.OutputTokenLimit != commandCodeDefaultMaxOutputTokens {
+		t.Errorf("OutputTokenLimit = %d, want %d", m.OutputTokenLimit, commandCodeDefaultMaxOutputTokens)
+	}
+
+	clientCatalogPayload := []byte(`{
+		"object":"list",
+		"data":[
+			{"id":"hidden/alias","hidden":true,"name":"Hidden"},
+			{
+				"id":"zai-org/GLM-5.4",
+				"name":"GLM 5.4",
+				"context_length":200000,
+				"maxOutputTokens":128000,
+				"display":{"label":"GLM 5.4 Client","description":"Reasoning model"},
+				"inputModalities":["text","image"],
+				"reasoningEfforts":["low","medium","high"]
+			}
+		]
+	}`)
+	clientModels, errClient := ValidateCommandCodeModelsJSON(clientCatalogPayload)
+	if errClient != nil {
+		t.Fatalf("ValidateCommandCodeModelsJSON client payload failed: %v", errClient)
+	}
+	if len(clientModels) != 1 {
+		t.Fatalf("expected 1 visible model after filtering hidden, got %d", len(clientModels))
+	}
+	cm := clientModels[0]
+	if cm.DisplayName != "GLM 5.4 Client" || cm.Description != "Reasoning model" {
+		t.Errorf("unexpected display metadata: %+v", cm)
+	}
+	if cm.OutputTokenLimit != 128000 || cm.MaxCompletionTokens != 128000 {
+		t.Errorf("unexpected output token limits: out=%d max=%d", cm.OutputTokenLimit, cm.MaxCompletionTokens)
+	}
+	if !slices.Equal(cm.SupportedInputModalities, []string{"text", "image"}) {
+		t.Errorf("SupportedInputModalities = %v, want [text image]", cm.SupportedInputModalities)
+	}
+	if cm.Thinking == nil || !slices.Equal(cm.Thinking.Levels, []string{"low", "medium", "high"}) {
+		t.Errorf("Thinking = %+v, want [low medium high]", cm.Thinking)
+	}
 }
 
 func TestCatalogSourcesValidateCommandCodeCatalog(t *testing.T) {
@@ -102,7 +141,13 @@ func TestCatalogSourcesValidateCommandCodeCatalog(t *testing.T) {
 }
 
 func TestRefreshModelCatalogsIncludesCommandCode(t *testing.T) {
+	var gotVersion, gotEnv, gotSurface, gotTaste, gotUA string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotVersion = r.Header.Get("x-command-code-version")
+		gotEnv = r.Header.Get("x-cli-environment")
+		gotSurface = r.Header.Get("x-cli-surface")
+		gotTaste = r.Header.Get("x-taste-learning")
+		gotUA = r.Header.Get("User-Agent")
 		_, _ = w.Write([]byte(`{"object":"list","data":[{"id":"cc/test-1","name":"CC Test 1"}]}`))
 	}))
 	defer srv.Close()
@@ -120,6 +165,9 @@ func TestRefreshModelCatalogsIncludesCommandCode(t *testing.T) {
 	}, false)
 	if errRefresh != nil {
 		t.Fatalf("RefreshModelCatalogsWithPolicy failed: %v", errRefresh)
+	}
+	if gotVersion != "1.96.1" || gotEnv != "production" || gotSurface != "cli" || gotTaste != "false" || gotUA != "cli" {
+		t.Errorf("unexpected CommandCode catalog headers: ua=%q ver=%q env=%q surface=%q taste=%q", gotUA, gotVersion, gotEnv, gotSurface, gotTaste)
 	}
 	if res.CommandCodeCatalog != srv.URL {
 		t.Errorf("res.CommandCodeCatalog = %q, want %q", res.CommandCodeCatalog, srv.URL)

@@ -107,6 +107,10 @@ func stripThinkingFieldsDoc(doc *ojson.Doc, format string, keepTopLevelEffort ..
 		if !keepEffort {
 			paths = []string{"reasoning"}
 		}
+	case "commandcode":
+		if !keepEffort {
+			paths = []string{"params.reasoning_effort"}
+		}
 	default:
 		return false
 	}

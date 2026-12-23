@@ -14,15 +14,21 @@
       "owned_by": "commandcode"
     },
     {
-      "id": "xiaomi/mimo-v2.5",
+      "id": "moonshotai/Kimi-K3.1-Pro",
       "object": "model",
-      "name": "Mimo V2.5",
+      "name": "Kimi K3.1 Pro",
       "owned_by": "commandcode"
     },
     {
-      "id": "xiaomi/mimo-v2.5-pro",
+      "id": "moonshotai/Kimi-K2.7-Code",
       "object": "model",
-      "name": "Mimo V2.5 Pro",
+      "name": "Kimi K2.7 Code",
+      "owned_by": "commandcode"
+    },
+    {
+      "id": "moonshotai/Kimi-K2.7-Code-Highspeed",
+      "object": "model",
+      "name": "Kimi K2.7 Code HighSpeed",
       "owned_by": "commandcode"
     },
     {
@@ -38,6 +44,24 @@
       "owned_by": "commandcode"
     },
     {
+      "id": "zai-org/GLM-5.4",
+      "object": "model",
+      "name": "GLM 5.4",
+      "owned_by": "commandcode"
+    },
+    {
+      "id": "zai-org/GLM-5.2",
+      "object": "model",
+      "name": "GLM 5.2",
+      "owned_by": "commandcode"
+    },
+    {
+      "id": "zai-org/GLM-5.2-Fast",
+      "object": "model",
+      "name": "GLM 5.2 Fast",
+      "owned_by": "commandcode"
+    },
+    {
       "id": "zai-org/GLM-5.1",
       "object": "model",
       "name": "GLM 5.1",
@@ -47,6 +71,12 @@
       "id": "zai-org/GLM-5",
       "object": "model",
       "name": "GLM 5",
+      "owned_by": "commandcode"
+    },
+    {
+      "id": "MiniMaxAI/MiniMax-M3",
+      "object": "model",
+      "name": "MiniMax M3",
       "owned_by": "commandcode"
     },
     {
@@ -62,6 +92,18 @@
       "owned_by": "commandcode"
     },
     {
+      "id": "xiaomi/mimo-v2.5-pro",
+      "object": "model",
+      "name": "MiMo V2.5 Pro",
+      "owned_by": "commandcode"
+    },
+    {
+      "id": "xiaomi/mimo-v2.5",
+      "object": "model",
+      "name": "MiMo V2.5",
+      "owned_by": "commandcode"
+    },
+    {
       "id": "Qwen/Qwen3.6-Max-Preview",
       "object": "model",
       "name": "Qwen 3.6 Max Preview",
@@ -74,9 +116,45 @@
       "owned_by": "commandcode"
     },
     {
+      "id": "Qwen/Qwen3.7-Max",
+      "object": "model",
+      "name": "Qwen 3.7 Max",
+      "owned_by": "commandcode"
+    },
+    {
+      "id": "Qwen/Qwen3.7-Plus",
+      "object": "model",
+      "name": "Qwen 3.7 Plus",
+      "owned_by": "commandcode"
+    },
+    {
+      "id": "stepfun/Step-3.7-Flash",
+      "object": "model",
+      "name": "Step 3.7 Flash",
+      "owned_by": "commandcode"
+    },
+    {
       "id": "stepfun/Step-3.5-Flash",
       "object": "model",
       "name": "Step 3.5 Flash",
+      "owned_by": "commandcode"
+    },
+    {
+      "id": "nvidia/nemotron-3-ultra-550b-a55b",
+      "object": "model",
+      "name": "Nemotron 3 Ultra",
+      "owned_by": "commandcode"
+    },
+    {
+      "id": "google/gemini-4-carbon",
+      "object": "model",
+      "name": "Gemini 4 Carbon",
+      "owned_by": "commandcode"
+    },
+    {
+      "id": "claude-fable-5-2",
+      "object": "model",
+      "name": "Claude Fable 5.2",
       "owned_by": "commandcode"
     }
   ]

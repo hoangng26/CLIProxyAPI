@@ -70,14 +70,14 @@ func TestCommandCodeExecutorHeadersAndOverride(t *testing.T) {
 	if _, err := uuid.Parse(gotSessionID); err != nil {
 		t.Fatalf("x-session-id = %q is not a valid UUID: %v", gotSessionID, err)
 	}
-	if gotVersion != "0.25.7" {
-		t.Fatalf("x-command-code-version = %q, want %q", gotVersion, "0.25.7")
+	if gotVersion != "1.96.1" {
+		t.Fatalf("x-command-code-version = %q, want %q", gotVersion, "1.96.1")
 	}
 	if gotEnv != "custom" {
 		t.Fatalf("x-cli-environment = %q, want %q", gotEnv, "custom")
 	}
 
-	// Also verify default x-cli-environment when not overridden.
+	// Also verify default headers when not overridden.
 	reqDefault, err := http.NewRequest(http.MethodPost, srv.URL+"/alpha/generate", nil)
 	if err != nil {
 		t.Fatalf("NewRequest error = %v", err)
@@ -85,8 +85,20 @@ func TestCommandCodeExecutorHeadersAndOverride(t *testing.T) {
 	if err := exec.PrepareRequest(reqDefault, &cliproxyauth.Auth{Attributes: map[string]string{"api_key": "user_123"}}); err != nil {
 		t.Fatalf("PrepareRequest error = %v", err)
 	}
-	if got := reqDefault.Header.Get("x-cli-environment"); got != "cli" {
-		t.Fatalf("default x-cli-environment = %q, want %q", got, "cli")
+	if got := reqDefault.Header.Get("x-cli-environment"); got != "production" {
+		t.Fatalf("default x-cli-environment = %q, want %q", got, "production")
+	}
+	if got := reqDefault.Header.Get("User-Agent"); got != "cli" {
+		t.Fatalf("default User-Agent = %q, want %q", got, "cli")
+	}
+	if got := reqDefault.Header.Get("x-cli-surface"); got != "cli" {
+		t.Fatalf("default x-cli-surface = %q, want %q", got, "cli")
+	}
+	if got := reqDefault.Header.Get("x-taste-learning"); got != "false" {
+		t.Fatalf("default x-taste-learning = %q, want %q", got, "false")
+	}
+	if got := reqDefault.Header.Get("x-project-slug"); got == "" {
+		t.Fatal("default x-project-slug is empty")
 	}
 }
 
