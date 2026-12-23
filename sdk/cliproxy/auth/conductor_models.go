@@ -1109,6 +1109,10 @@ func resolveLiteLLMConfigForAuth(cfg *internalconfig.Config, auth *Auth, provide
 	return nil
 }
 
+func resolveUpstreamModelForLiteLLM(cfg *internalconfig.Config, auth *Auth, requestedModel string) string {
+	return resolveModelAliasFromConfigModels(requestedModel, configuredModelAliasEntries(cfg, auth))
+}
+
 type apiKeyModelAliasTable map[string]map[string]string
 
 func resolveOpenAICompatConfigForAuth(cfg *internalconfig.Config, auth *Auth, providerKey, compatName string) *internalconfig.OpenAICompatibility {
