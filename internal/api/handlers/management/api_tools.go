@@ -217,6 +217,9 @@ func (h *Handler) APICall(c *gin.Context) {
 			autoInjectedAccountTrack = true
 		}
 	}
+	if isV8 && isCommandCodeAPICallTarget(auth, req.URL) {
+		executor.ApplyCommandCodeDefaultHeaders(req, auth, []byte(body.Data))
+	}
 
 	httpClient := &http.Client{
 		Timeout: defaultAPICallTimeout,
@@ -287,6 +290,17 @@ func tokenValueForAuth(auth *coreauth.Auth) string {
 		}
 	}
 	return ""
+}
+
+func isCommandCodeAPICallTarget(auth *coreauth.Auth, targetURL *url.URL) bool {
+	if targetURL == nil {
+		return false
+	}
+	if auth != nil && strings.EqualFold(strings.TrimSpace(auth.Provider), "commandcode") {
+		return true
+	}
+	host := strings.ToLower(strings.TrimSpace(targetURL.Hostname()))
+	return host == "api.commandcode.ai"
 }
 
 func isTrustedAntigravityCloudCodeAPICallTarget(targetURL *url.URL, hostOverride string) bool {
